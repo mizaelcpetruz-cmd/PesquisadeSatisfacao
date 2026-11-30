@@ -21,9 +21,11 @@ const ScheduleCreateSchema = z.object({
   templateId: z.string().uuid("Selecione um modelo válido"),
   audienceCardCodes: z
     .array(z.string().trim().regex(/^[A-Za-z0-9._-]{1,50}$/))
-    .max(200)
+    .max(500)
     .optional()
     .default([]),
+  maxDispatchesPerRun: z.number().int().min(1).max(5000).nullable().optional(),
+  previewConfirmed: z.boolean().optional(),
   runTime: z
     .string()
     .regex(/^\d{2}:\d{2}$/, "Horário inválido (formato HH:MM)")
@@ -31,6 +33,26 @@ const ScheduleCreateSchema = z.object({
       message: "O horário deve ser estritamente em horário comercial (entre 08:00 e 18:00).",
     }),
 });
+
+export const previewOneOffCampaign = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((input: unknown) =>
+    z
+      .object({
+        audienceCardCodes: z
+          .array(z.string().trim().min(1).max(50))
+          .min(1, "Informe ao menos um CardCode para gerar a prévia.")
+          .max(500, "Máximo de 500 CardCodes por prévia."),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    await assertRoles(context, ["admin", "operador"]);
+    const { RelationshipProcessorService } = await import(
+      "@/server/services/relationship-processor.service"
+    );
+    return await RelationshipProcessorService.previewOneOffCampaign(data.audienceCardCodes);
+  });
 
 export const createSchedule = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -61,22 +83,45 @@ export const createSchedule = createServerFn({ method: "POST" })
     if (category !== scheduleCategory) {
       throw new Error("O modelo selecionado não corresponde ao tipo deste agendamento.");
     }
-    if (data.period === "rel:one_off" && data.audienceCardCodes.length === 0) {
-      throw new Error("Campanhas pontuais precisam informar os CardCodes de destinatários.");
+    if (data.period === "rel:one_off") {
+      if (data.audienceCardCodes.length === 0) {
+        throw new Error("Campanhas pontuais precisam informar os CardCodes de destinatários.");
+      }
+      if (!data.previewConfirmed) {
+        throw new Error(
+          "Execute a prévia de destinatários no SAP e confirme a revisão antes de ativar a campanha pontual.",
+        );
+      }
+    }
+
+    const insertPayload: Record<string, unknown> = {
+      name: data.name,
+      period: data.period,
+      template_id: data.templateId,
+      audience_card_codes: data.audienceCardCodes,
+      run_time: data.runTime,
+      enabled: true,
+    };
+    if (data.maxDispatchesPerRun !== undefined) {
+      insertPayload.max_dispatches_per_run = data.maxDispatchesPerRun;
     }
 
     let { data: row, error } = await supabaseAdmin
       .from("schedules")
-      .insert({
-        name: data.name,
-        period: data.period,
-        template_id: data.templateId,
-        audience_card_codes: data.audienceCardCodes,
-        run_time: data.runTime,
-        enabled: true,
-      })
+      .insert(insertPayload as never)
       .select("id")
       .single();
+
+    if (error && (error.code === "PGRST204" || error.message?.includes("max_dispatches_per_run"))) {
+      delete insertPayload.max_dispatches_per_run;
+      const retry = await supabaseAdmin
+        .from("schedules")
+        .insert(insertPayload as never)
+        .select("id")
+        .single();
+      row = retry.data;
+      error = retry.error;
+    }
 
     if (error || !row) throw new Error(error?.message || "Falha ao criar agendamento.");
     return { ok: true, id: row.id };
@@ -89,12 +134,27 @@ export const toggleSchedule = createServerFn({ method: "POST" })
       .object({
         id: z.string().uuid("ID inválido"),
         enabled: z.boolean(),
+        previewConfirmed: z.boolean().optional(),
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
     await assertRoles(context, ["admin", "operador"]);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+    if (data.enabled) {
+      const { data: sch } = await supabaseAdmin
+        .from("schedules")
+        .select("id, period, audience_card_codes")
+        .eq("id", data.id)
+        .maybeSingle();
+
+      if (sch?.period === "rel:one_off" && !data.previewConfirmed) {
+        throw new Error(
+          "Execute e confirme a prévia de destinatários no SAP antes de ativar esta campanha pontual.",
+        );
+      }
+    }
 
     const { error } = await supabaseAdmin
       .from("schedules")
@@ -117,6 +177,7 @@ export const updateScheduleTime = createServerFn({ method: "POST" })
           .refine((val) => val >= "08:00" && val <= "18:00", {
             message: "O horário deve ser em horário comercial (entre 08:00 e 18:00).",
           }),
+        maxDispatchesPerRun: z.number().int().min(1).max(5000).nullable().optional(),
       })
       .parse(input),
   )
@@ -124,10 +185,24 @@ export const updateScheduleTime = createServerFn({ method: "POST" })
     await assertRoles(context, ["admin", "operador"]);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    const { error } = await supabaseAdmin
+    const updatePayload: Record<string, unknown> = { run_time: data.runTime };
+    if (data.maxDispatchesPerRun !== undefined) {
+      updatePayload.max_dispatches_per_run = data.maxDispatchesPerRun;
+    }
+
+    let { error } = await supabaseAdmin
       .from("schedules")
-      .update({ run_time: data.runTime })
+      .update(updatePayload as never)
       .eq("id", data.id);
+
+    if (error && (error.code === "PGRST204" || error.message?.includes("max_dispatches_per_run"))) {
+      delete updatePayload.max_dispatches_per_run;
+      const retry = await supabaseAdmin
+        .from("schedules")
+        .update(updatePayload as never)
+        .eq("id", data.id);
+      error = retry.error;
+    }
 
     if (error) throw new Error(error.message);
     return { ok: true };

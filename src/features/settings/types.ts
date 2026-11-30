@@ -20,6 +20,12 @@ export interface AppSettingsData {
   winback_cooldown_days: number;
   winback_min_historical_orders: number;
   company_anniversary_field: string;
+  auto_dispatch_paused: boolean;
+  max_dispatches_per_run: number;
+  retry_window_birthday_same_day: boolean;
+  retry_window_winback_hours: number;
+  retry_window_campaigns_hours: number;
+  pending_stale_minutes: number;
 }
 
 export interface SystemLogEntry {

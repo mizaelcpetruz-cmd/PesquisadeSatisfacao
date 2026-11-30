@@ -378,6 +378,7 @@ export const sendSurveys = createServerFn({ method: "POST" })
         let dispatchSuccess = false;
         let lastError = "";
         let zenviaMessageId: string | null = null;
+        const fullMessage = renderTemplate(template.body, completeVars);
 
         try {
           if (template.zenvia_template_id) {
@@ -389,7 +390,6 @@ export const sendSurveys = createServerFn({ method: "POST" })
             zenviaMessageId = zenviaRes.id;
             dispatchSuccess = true;
           } else {
-            const fullMessage = renderTemplate(template.body, completeVars);
             const zenviaRes = await sendWhatsAppText({
               to: recipientPhone,
               text: fullMessage,
@@ -405,6 +405,7 @@ export const sendSurveys = createServerFn({ method: "POST" })
           const sentPayload = {
             status: "sent",
             zenvia_message_id: zenviaMessageId,
+            rendered_message: fullMessage,
             sent_at: new Date().toISOString(),
             error_message: null,
           };
@@ -661,12 +662,23 @@ export const resendSurvey = createServerFn({ method: "POST" })
 
     const baseUrl = getSafeBaseUrl(getRequest());
 
+    const dispatchCategory = ((survey as { dispatch_category?: string | null }).dispatch_category ||
+      "nps") as "nps" | "winback" | "birthday" | "campaigns";
+    const isRelationship = dispatchCategory !== "nps";
+    const formattedDate = isRelationship
+      ? dispatchCategory === "winback" && survey.invoice_date
+        ? formatLocalizedDate(survey.invoice_date)
+        : formatLocalizedDate(
+            (survey as { dispatch_date?: string | null }).dispatch_date || getBrazilDateString(now),
+          )
+      : formatLocalizedDate(survey.invoice_date);
+
     const templateVars = buildTemplateVariables({
-      contactName: survey.contact_name,
-      cardName: survey.card_name,
-      docNum: survey.sap_doc_num,
-      formattedDate: survey.invoice_date,
-      salespersonName: survey.salesperson_name,
+      contactName: survey.contact_name || bp.ContactPerson || bp.CardName,
+      cardName: survey.card_name || bp.CardName,
+      docNum: isRelationship ? null : survey.sap_doc_num,
+      formattedDate,
+      salespersonName: isRelationship ? null : survey.salesperson_name,
       surveyId: survey.id,
       baseUrl,
     });
@@ -848,4 +860,168 @@ export const syncAllFailedContactsFromSap = createServerFn({ method: "POST" })
     }
 
     return { total: cardCodesToFetch.length, updated: updatedCount };
+  });
+
+/**
+ * Item 10: Lists surveys stuck in `pending` for longer than the configured threshold (`pending_stale_minutes`),
+ * enriching with Zenvia webhook reconciliation info when `zenvia_message_id` is available.
+ */
+export const listStalePendingSurveys = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    await assertRoles(context, ["admin", "operador"]);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { getSurveyDispatchCategory } = await import("./types");
+
+    const { data: rawSettings } = await supabaseAdmin
+      .from("app_settings")
+      .select("*")
+      .eq("id", 1)
+      .maybeSingle();
+
+    const settingsObj = (rawSettings ?? {}) as Record<string, unknown>;
+    const currentEnv = (settingsObj.current_environment as "test" | "production") || "test";
+    const rawCustom = Array.isArray(settingsObj.custom_subgroups)
+      ? (settingsObj.custom_subgroups as Array<Record<string, unknown>>)
+      : [];
+    const metaEntry = rawCustom.find((item) => item?.__meta === "winback_config");
+
+    const staleMinutes =
+      typeof settingsObj.pending_stale_minutes === "number"
+        ? settingsObj.pending_stale_minutes
+        : typeof metaEntry?.pending_stale_minutes === "number"
+          ? metaEntry.pending_stale_minutes
+          : 30;
+
+    const cutoffIso = new Date(Date.now() - staleMinutes * 60 * 1000).toISOString();
+
+    const { data: rows, error } = await supabaseAdmin
+      .from("surveys")
+      .select("*, message_templates(id, name, type)")
+      .eq("status", "pending")
+      .eq("environment", currentEnv)
+      .lte("updated_at", cutoffIso)
+      .order("updated_at", { ascending: true })
+      .limit(100);
+
+    if (error) throw new Error(error.message);
+
+    const items = [];
+    for (const row of rows ?? []) {
+      let webhookStatus: string | null = null;
+      if (row.zenvia_message_id) {
+        webhookStatus = `ID Zenvia registrado (${row.zenvia_message_id})`;
+        try {
+          const { data: whEvents } = await supabaseAdmin
+            .from("webhook_events")
+            .select("id, event_type")
+            .ilike("id", `%${row.zenvia_message_id}%`)
+            .limit(1);
+          if (whEvents && whEvents.length > 0) {
+            webhookStatus = `Confirmado via Webhook Zenvia (${whEvents[0].event_type})`;
+          }
+        } catch {
+          // ignore if webhook_events query fails
+        }
+      }
+
+      items.push({
+        id: row.id,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        card_code: row.card_code,
+        card_name: row.card_name,
+        contact_name: row.contact_name,
+        sap_doc_num: row.sap_doc_num,
+        dispatch_category: getSurveyDispatchCategory(row as never),
+        zenvia_message_id: row.zenvia_message_id,
+        webhookStatus,
+        rendered_message: row.rendered_message,
+      });
+    }
+
+    return {
+      staleMinutes,
+      items,
+    };
+  });
+
+/**
+ * Item 10: Manually resolves a stale `pending` survey according to the operator's decision:
+ * - `mark_sent`: marks the survey as `sent` (preserving or setting `sent_at`).
+ * - `release_for_retry`: marks the survey as `failed` so it can be retried.
+ */
+export const resolveStalePendingSurvey = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((input: unknown) =>
+    z
+      .object({
+        surveyId: z.string().uuid("ID de pesquisa inválido"),
+        resolution: z.enum(["mark_sent", "release_for_retry"]),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    await assertRoles(context, ["admin", "operador"]);
+    const { userId } = context;
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+    const { data: existing, error: fetchErr } = await supabaseAdmin
+      .from("surveys")
+      .select("id, status, sent_at, card_code, sap_doc_num, zenvia_message_id")
+      .eq("id", data.surveyId)
+      .maybeSingle();
+
+    if (fetchErr || !existing) {
+      throw new Error("Registro de disparo não encontrado.");
+    }
+    if (existing.status !== "pending") {
+      throw new Error(`Este registro não está mais pendente (status atual: ${existing.status}).`);
+    }
+
+    const nowIso = new Date().toISOString();
+
+    if (data.resolution === "mark_sent") {
+      const { error: updErr } = await supabaseAdmin
+        .from("surveys")
+        .update({
+          status: "sent",
+          sent_at: existing.sent_at || nowIso,
+          updated_at: nowIso,
+          error_message: null,
+        })
+        .eq("id", existing.id)
+        .eq("status", "pending");
+
+      if (updErr) throw new Error(updErr.message);
+    } else {
+      const { error: updErr } = await supabaseAdmin
+        .from("surveys")
+        .update({
+          status: "failed",
+          updated_at: nowIso,
+          error_message:
+            "Registro pendente liberado manualmente pelo operador para nova tentativa.",
+        })
+        .eq("id", existing.id)
+        .eq("status", "pending");
+
+      if (updErr) throw new Error(updErr.message);
+    }
+
+    await supabaseAdmin.from("system_logs").insert({
+      level: "info",
+      category: "pending_reconciliation",
+      message: `Registro pendente ${existing.id} (${existing.card_code}) resolvido manualmente como "${data.resolution === "mark_sent" ? "enviado" : "liberado para nova tentativa"}"`,
+      user_id: userId,
+      details: JSON.stringify({
+        surveyId: existing.id,
+        cardCode: existing.card_code,
+        sapDocNum: existing.sap_doc_num,
+        zenviaMessageId: existing.zenvia_message_id,
+        resolution: data.resolution,
+      }),
+    });
+
+    return { ok: true, resolution: data.resolution };
   });

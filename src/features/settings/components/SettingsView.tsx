@@ -32,6 +32,12 @@ export function SettingsView() {
     winback_cooldown_days: 30,
     winback_min_historical_orders: 1,
     company_anniversary_field: "",
+    auto_dispatch_paused: false,
+    max_dispatches_per_run: 100,
+    retry_window_birthday_same_day: true,
+    retry_window_winback_hours: 48,
+    retry_window_campaigns_hours: 48,
+    pending_stale_minutes: 30,
   });
 
   // 1. Query App Settings

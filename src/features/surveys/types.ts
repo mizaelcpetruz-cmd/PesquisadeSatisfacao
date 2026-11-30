@@ -78,3 +78,17 @@ export function getSurveyDispatchCategoryLabel(cat: SurveyDispatchCategory): str
   if (cat === "campaigns") return "💬 Outras Campanhas";
   return "📊 Pesquisa NPS";
 }
+
+export interface StalePendingSurveyItem {
+  id: string;
+  created_at: string;
+  updated_at: string;
+  card_code: string | null;
+  card_name: string | null;
+  contact_name: string | null;
+  sap_doc_num: number | null;
+  dispatch_category: SurveyDispatchCategory;
+  zenvia_message_id: string | null;
+  webhookStatus: string | null;
+  rendered_message: string | null;
+}

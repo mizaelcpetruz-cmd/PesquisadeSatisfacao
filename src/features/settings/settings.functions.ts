@@ -67,6 +67,42 @@ export const getAppSettings = createServerFn({ method: "POST" })
         typeof rawRow.company_anniversary_field === "string"
           ? rawRow.company_anniversary_field
           : "",
+      auto_dispatch_paused:
+        typeof rawRow.auto_dispatch_paused === "boolean"
+          ? rawRow.auto_dispatch_paused
+          : typeof metaEntry?.auto_dispatch_paused === "boolean"
+            ? metaEntry.auto_dispatch_paused
+            : false,
+      max_dispatches_per_run:
+        typeof rawRow.max_dispatches_per_run === "number"
+          ? rawRow.max_dispatches_per_run
+          : typeof metaEntry?.max_dispatches_per_run === "number"
+            ? metaEntry.max_dispatches_per_run
+            : 100,
+      retry_window_birthday_same_day:
+        typeof rawRow.retry_window_birthday_same_day === "boolean"
+          ? rawRow.retry_window_birthday_same_day
+          : typeof metaEntry?.retry_window_birthday_same_day === "boolean"
+            ? metaEntry.retry_window_birthday_same_day
+            : true,
+      retry_window_winback_hours:
+        typeof rawRow.retry_window_winback_hours === "number"
+          ? rawRow.retry_window_winback_hours
+          : typeof metaEntry?.retry_window_winback_hours === "number"
+            ? metaEntry.retry_window_winback_hours
+            : 48,
+      retry_window_campaigns_hours:
+        typeof rawRow.retry_window_campaigns_hours === "number"
+          ? rawRow.retry_window_campaigns_hours
+          : typeof metaEntry?.retry_window_campaigns_hours === "number"
+            ? metaEntry.retry_window_campaigns_hours
+            : 48,
+      pending_stale_minutes:
+        typeof rawRow.pending_stale_minutes === "number"
+          ? rawRow.pending_stale_minutes
+          : typeof metaEntry?.pending_stale_minutes === "number"
+            ? metaEntry.pending_stale_minutes
+            : 30,
     };
   });
 
@@ -90,6 +126,12 @@ const AppSettingsSchema = z.object({
     .max(80)
     .regex(/^$|^U_[A-Za-z0-9_]+$/, "Informe o campo SAP no formato U_SeuCampo")
     .default(""),
+  auto_dispatch_paused: z.boolean().default(false),
+  max_dispatches_per_run: z.number().int().min(1).max(5000).default(100),
+  retry_window_birthday_same_day: z.boolean().default(true),
+  retry_window_winback_hours: z.number().int().min(1).max(336).default(48),
+  retry_window_campaigns_hours: z.number().int().min(1).max(336).default(48),
+  pending_stale_minutes: z.number().int().min(5).max(1440).default(30),
 });
 
 export const saveAppSettings = createServerFn({ method: "POST" })
@@ -110,6 +152,12 @@ export const saveAppSettings = createServerFn({ method: "POST" })
         inactivity_days_threshold: data.inactivity_days_threshold,
         winback_cooldown_days: data.winback_cooldown_days,
         winback_min_historical_orders: data.winback_min_historical_orders,
+        auto_dispatch_paused: data.auto_dispatch_paused,
+        max_dispatches_per_run: data.max_dispatches_per_run,
+        retry_window_birthday_same_day: data.retry_window_birthday_same_day,
+        retry_window_winback_hours: data.retry_window_winback_hours,
+        retry_window_campaigns_hours: data.retry_window_campaigns_hours,
+        pending_stale_minutes: data.pending_stale_minutes,
       },
     ];
 
@@ -128,6 +176,12 @@ export const saveAppSettings = createServerFn({ method: "POST" })
       winback_cooldown_days: data.winback_cooldown_days,
       winback_min_historical_orders: data.winback_min_historical_orders,
       company_anniversary_field: data.company_anniversary_field,
+      auto_dispatch_paused: data.auto_dispatch_paused,
+      max_dispatches_per_run: data.max_dispatches_per_run,
+      retry_window_birthday_same_day: data.retry_window_birthday_same_day,
+      retry_window_winback_hours: data.retry_window_winback_hours,
+      retry_window_campaigns_hours: data.retry_window_campaigns_hours,
+      pending_stale_minutes: data.pending_stale_minutes,
       updated_at: new Date().toISOString(),
     };
 
@@ -136,13 +190,19 @@ export const saveAppSettings = createServerFn({ method: "POST" })
       .update(fullPayload as never)
       .eq("id", 1);
 
-    // Fallback if the database migration adding native winback columns has not been run yet
-    if (error && (error.code === "PGRST204" || error.message.includes("winback") || error.message.includes("inactivity_days_threshold"))) {
+    // Fallback if the database migration adding native columns has not been run yet
+    if (error && (error.code === "PGRST204" || error.code === "42703")) {
       delete fullPayload.winback_enabled;
       delete fullPayload.inactivity_days_threshold;
       delete fullPayload.winback_cooldown_days;
       delete fullPayload.winback_min_historical_orders;
       delete fullPayload.company_anniversary_field;
+      delete fullPayload.auto_dispatch_paused;
+      delete fullPayload.max_dispatches_per_run;
+      delete fullPayload.retry_window_birthday_same_day;
+      delete fullPayload.retry_window_winback_hours;
+      delete fullPayload.retry_window_campaigns_hours;
+      delete fullPayload.pending_stale_minutes;
       const retry = await supabaseAdmin
         .from("app_settings")
         .update(fullPayload as never)

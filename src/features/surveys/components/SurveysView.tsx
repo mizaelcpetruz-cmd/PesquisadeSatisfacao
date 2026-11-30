@@ -7,12 +7,15 @@ import {
   resendSurvey,
   syncClientContactFromSap,
   syncAllFailedContactsFromSap,
+  listStalePendingSurveys,
+  resolveStalePendingSurvey,
 } from "../surveys.functions";
 import { SurveysTable } from "./SurveysTable";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
@@ -29,12 +32,15 @@ import {
   Filter,
   CalendarSearch,
   RefreshCw,
+  AlertTriangle,
+  CheckCircle2,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   getBrazilDateString,
   getISOWeekString,
   resolveDateRange,
+  formatLocalizedDateTime,
   type Granularity,
 } from "@/core/utils/date.utils";
 import {
@@ -42,6 +48,7 @@ import {
   getSurveyDispatchCategoryLabel,
   type SurveyDispatchCategory,
   type SurveyRecord,
+  type StalePendingSurveyItem,
 } from "../types";
 
 export function SurveysView() {
@@ -81,11 +88,46 @@ export function SurveysView() {
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [syncingCardCode, setSyncingCardCode] = useState<string | null>(null);
   const [isSyncingAllFailed, setIsSyncingAllFailed] = useState(false);
+  const [resolvingPendingId, setResolvingPendingId] = useState<string | null>(null);
 
   const logExportFn = useServerFn(logCsvExport);
   const resendSurveyFn = useServerFn(resendSurvey);
   const syncContactFn = useServerFn(syncClientContactFromSap);
   const syncAllFailedContactsFn = useServerFn(syncAllFailedContactsFromSap);
+  const listStalePendingFn = useServerFn(listStalePendingSurveys);
+  const resolveStalePendingFn = useServerFn(resolveStalePendingSurvey);
+
+  const {
+    data: stalePendingData,
+    refetch: refetchStalePending,
+  } = useQuery({
+    queryKey: ["stale-pending-surveys"],
+    queryFn: async () => {
+      return await listStalePendingFn();
+    },
+  });
+
+  const handleResolveStalePending = async (
+    surveyId: string,
+    resolution: "mark_sent" | "release_for_retry",
+  ) => {
+    setResolvingPendingId(surveyId);
+    try {
+      await resolveStalePendingFn({ data: { surveyId, resolution } });
+      toast.success(
+        resolution === "mark_sent"
+          ? "Registro marcado como enviado com sucesso!"
+          : "Registro liberado para nova tentativa!",
+      );
+      refetchStalePending();
+      refetch();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Erro ao resolver registro pendente.";
+      toast.error(msg);
+    } finally {
+      setResolvingPendingId(null);
+    }
+  };
 
   const handleResend = async (surveyId: string) => {
     setResendingId(surveyId);
@@ -387,6 +429,7 @@ export function SurveysView() {
             size="sm"
             onClick={() => {
               refetch();
+              refetchStalePending();
               toast.info("Histórico de pesquisas atualizado.");
             }}
             disabled={isFetching}
@@ -398,6 +441,105 @@ export function SurveysView() {
         </div>
       </div>
 
+      {/* Item 10: Conciliação de Registros Presos em Pending */}
+      {stalePendingData && stalePendingData.items.length > 0 && (
+        <Card className="border-amber-500/40 bg-amber-500/5 shadow-sm">
+          <CardHeader className="pb-2">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="size-5 text-amber-500 shrink-0" />
+                <CardTitle className="text-base font-semibold text-amber-700 dark:text-amber-400">
+                  Registros Pendentes Aguardando Conciliação Manual ({stalePendingData.items.length})
+                </CardTitle>
+              </div>
+              <Badge variant="outline" className="text-xs border-amber-500/40 w-fit">
+                Pendentes há mais de {stalePendingData.staleMinutes} min
+              </Badge>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Estes disparos permaneceram em <code>pending</code> (para evitar duplicidade em caso
+              de queda de conexão após o envio). Verifique o status da Zenvia abaixo e escolha entre
+              marcar como enviado ou liberar para nova tentativa.
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-2 pt-2">
+            <div className="divide-y divide-border/50 rounded-md border border-border/60 bg-background">
+              {stalePendingData.items.map((item: StalePendingSurveyItem) => (
+                <div
+                  key={item.id}
+                  className="p-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 text-xs"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge variant="secondary" className="text-[10px]">
+                        {getSurveyDispatchCategoryLabel(item.dispatch_category)}
+                      </Badge>
+                      <span className="font-semibold text-foreground">
+                        {item.card_code} — {item.card_name || item.contact_name || "Cliente"}
+                      </span>
+                      {item.sap_doc_num ? (
+                        <span className="text-muted-foreground font-mono">
+                          (NF {item.sap_doc_num})
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <span>
+                        Última atualização:{" "}
+                        <strong className="font-mono">
+                          {formatLocalizedDateTime(item.updated_at)}
+                        </strong>
+                      </span>
+                      <span>
+                        Status Zenvia:{" "}
+                        <strong
+                          className={
+                            item.webhookStatus
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-amber-600 dark:text-amber-400"
+                          }
+                        >
+                          {item.webhookStatus ||
+                            "Sem confirmação de entrega — decisão manual necessária"}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      disabled={resolvingPendingId === item.id}
+                      onClick={() => handleResolveStalePending(item.id, "mark_sent")}
+                      className="h-8 text-xs gap-1"
+                    >
+                      {resolvingPendingId === item.id ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="size-3.5" />
+                      )}
+                      Marcar como Enviado
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={resolvingPendingId === item.id}
+                      onClick={() => handleResolveStalePending(item.id, "release_for_retry")}
+                      className="h-8 text-xs gap-1"
+                    >
+                      <RotateCcw className="size-3.5" />
+                      Liberar p/ Nova Tentativa
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Filter Card */}
       <Card className="shadow-sm border-border/60">
         <CardHeader className="pb-3 border-b border-border/40">
@@ -407,6 +549,28 @@ export function SurveysView() {
         </CardHeader>
         <CardContent className="pt-4 space-y-4">
           <div className="flex flex-wrap items-end gap-3">
+            {/* Dispatch Category Selector */}
+            <div className="space-y-1 w-full sm:w-auto">
+              <Label className="text-xs text-muted-foreground">Tipo de Disparo</Label>
+              <Select
+                value={draftCategoryFilter}
+                onValueChange={(val) =>
+                  setDraftCategoryFilter(val as "all" | SurveyDispatchCategory)
+                }
+              >
+                <SelectTrigger className="w-full sm:w-[200px] h-9">
+                  <SelectValue placeholder="Todos os Disparos" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todos os Disparos</SelectItem>
+                  <SelectItem value="nps">📊 Pesquisa NPS</SelectItem>
+                  <SelectItem value="winback">🔄 Dias sem Comprar</SelectItem>
+                  <SelectItem value="birthday">🎂 Mensagens de Aniversário</SelectItem>
+                  <SelectItem value="campaigns">💬 Outras Campanhas</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
             {/* Period Selector */}
             <div className="space-y-1 w-full sm:w-auto">
               <Label className="text-xs text-muted-foreground">Filtro de Período</Label>

@@ -1,7 +1,9 @@
 import { useState, useMemo } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -16,10 +18,20 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Loader2, Calendar, ShieldCheck, AlertCircle, RotateCcw } from "lucide-react";
+import {
+  Loader2,
+  Calendar,
+  ShieldCheck,
+  AlertCircle,
+  RotateCcw,
+  Eye,
+  CheckCircle2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { isCommercialHour } from "@/core/utils/date.utils";
 import { getNormalizedCategory, isTemplateActive } from "@/features/templates/types";
+import { previewOneOffCampaign } from "../schedules.functions";
+import type { OneOffCampaignPreviewResult } from "../types";
 
 export type DispatchCategory =
   | "nps"
@@ -39,6 +51,8 @@ interface ScheduleModalProps {
     templateId: string;
     runTime: string;
     audienceCardCodes?: string[];
+    maxDispatchesPerRun?: number | null;
+    previewConfirmed?: boolean;
   }) => Promise<void>;
   isSaving: boolean;
 }
@@ -82,7 +96,15 @@ export function ScheduleModal({
   const [inactivityDays, setInactivityDays] = useState(() => String(defaultInactivityDays));
   const [templateId, setTemplateId] = useState("");
   const [runTime, setRunTime] = useState("09:00");
+  const [maxDispatchesText, setMaxDispatchesText] = useState("");
   const [audienceCardCodesText, setAudienceCardCodesText] = useState("");
+
+  // Item 8: One-off campaign preview state
+  const [previewResult, setPreviewResult] = useState<OneOffCampaignPreviewResult | null>(null);
+  const [isPreviewLoading, setIsPreviewLoading] = useState(false);
+  const [previewConfirmed, setPreviewConfirmed] = useState(false);
+
+  const previewCampaignFn = useServerFn(previewOneOffCampaign);
 
   const matchingTemplates = templates.filter((template) => {
     if (!isTemplateActive(template)) return false;
@@ -96,8 +118,23 @@ export function ScheduleModal({
 
   const isTimeValid = useMemo(() => isCommercialHour(runTime), [runTime]);
 
+  const parsedAudienceCardCodes = useMemo(
+    () =>
+      [
+        ...new Set(
+          audienceCardCodesText
+            .split(/[\s,;]+/)
+            .map((value) => value.trim())
+            .filter(Boolean),
+        ),
+      ],
+    [audienceCardCodesText],
+  );
+
   const handleDispatchCategoryChange = (cat: DispatchCategory) => {
     setDispatchCategory(cat);
+    setPreviewResult(null);
+    setPreviewConfirmed(false);
     if (cat === "winback") {
       const days = String(defaultInactivityDays || 120);
       setInactivityDays(days);
@@ -110,6 +147,30 @@ export function ScheduleModal({
       setName("[PONTUAL] Campanha de Relacionamento");
     } else {
       setName("");
+    }
+  };
+
+  const handleRunPreview = async () => {
+    if (parsedAudienceCardCodes.length === 0) {
+      return toast.warning("Informe ao menos um CardCode SAP para consultar a prévia.");
+    }
+    if (parsedAudienceCardCodes.some((code) => !/^[A-Za-z0-9._-]{1,50}$/.test(code))) {
+      return toast.error("A lista contém um CardCode SAP inválido.");
+    }
+
+    setIsPreviewLoading(true);
+    setPreviewConfirmed(false);
+    try {
+      const res = await previewCampaignFn({
+        data: { audienceCardCodes: parsedAudienceCardCodes },
+      });
+      setPreviewResult(res);
+      toast.success("Prévia consultada no SAP com sucesso!");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Falha ao consultar prévia no SAP.";
+      toast.error(msg);
+    } finally {
+      setIsPreviewLoading(false);
     }
   };
 
@@ -129,14 +190,18 @@ export function ScheduleModal({
       return toast.warning("Selecione um modelo ativo da mesma categoria do agendamento.");
     }
 
-    const audienceCardCodes = [...new Set(
-      audienceCardCodesText.split(/[\s,;]+/).map((value) => value.trim()).filter(Boolean),
-    )];
-    if (dispatchCategory === "one_off" && audienceCardCodes.length === 0) {
-      return toast.warning("Informe ao menos um CardCode SAP para limitar a campanha pontual.");
-    }
-    if (audienceCardCodes.some((code) => !/^[A-Za-z0-9._-]{1,50}$/.test(code))) {
-      return toast.error("A lista contém um CardCode SAP inválido.");
+    if (dispatchCategory === "one_off") {
+      if (parsedAudienceCardCodes.length === 0) {
+        return toast.warning("Informe ao menos um CardCode SAP para limitar a campanha pontual.");
+      }
+      if (parsedAudienceCardCodes.some((code) => !/^[A-Za-z0-9._-]{1,50}$/.test(code))) {
+        return toast.error("A lista contém um CardCode SAP inválido.");
+      }
+      if (!previewResult || !previewConfirmed) {
+        return toast.warning(
+          "Consulte a prévia dos destinatários no SAP e marque a confirmação antes de ativar a campanha.",
+        );
+      }
     }
 
     let encodedPeriod = periodType;
@@ -171,12 +236,18 @@ export function ScheduleModal({
       }
     }
 
+    const parsedCap = maxDispatchesText.trim()
+      ? Math.max(1, parseInt(maxDispatchesText.trim(), 10) || 0)
+      : null;
+
     await onSave({
       name: finalName,
       period: encodedPeriod,
       templateId,
       runTime,
-      audienceCardCodes: dispatchCategory === "one_off" ? audienceCardCodes : [],
+      audienceCardCodes: dispatchCategory === "one_off" ? parsedAudienceCardCodes : [],
+      maxDispatchesPerRun: parsedCap,
+      previewConfirmed: dispatchCategory === "one_off" ? previewConfirmed : undefined,
     });
     setDispatchCategory("nps");
     setName("");
@@ -185,13 +256,16 @@ export function ScheduleModal({
     setMonthDay("20");
     setInactivityDays("120");
     setRunTime("09:00");
+    setMaxDispatchesText("");
     setAudienceCardCodesText("");
+    setPreviewResult(null);
+    setPreviewConfirmed(false);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[95vw] sm:max-w-lg max-h-[90vh] flex flex-col p-0 overflow-hidden shadow-2xl">
-        <form onSubmit={handleSubmit} className="flex flex-col h-full max-h-[90vh] overflow-hidden">
+      <DialogContent className="w-[95vw] sm:max-w-xl max-h-[92vh] flex flex-col p-0 overflow-hidden shadow-2xl">
+        <form onSubmit={handleSubmit} className="flex flex-col h-full max-h-[92vh] overflow-hidden">
           <DialogHeader className="p-5 pb-3 border-b border-border/50 shrink-0">
             <DialogTitle className="text-lg font-semibold flex items-center gap-2">
               <Calendar className="size-5 text-primary" /> Novo Agendamento de Disparo (WhatsApp)
@@ -313,29 +387,116 @@ export function ScheduleModal({
                 />
                 <p className="text-[11px] text-muted-foreground">
                   Padrão carregado de <strong>Configurações &gt; Geral</strong> (
-                  {defaultInactivityDays} dias). Você pode alterar o padrão global nas Configurações
-                  a qualquer momento.
+                  {defaultInactivityDays} dias).
                 </p>
               </div>
             )}
 
             {dispatchCategory === "one_off" && (
-              <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3.5">
-                <Label htmlFor="campaign-card-codes" className="text-xs font-semibold text-primary">
-                  Clientes da campanha (CardCode SAP)
-                </Label>
-                <textarea
-                  id="campaign-card-codes"
-                  value={audienceCardCodesText}
-                  onChange={(event) => setAudienceCardCodesText(event.target.value)}
-                  placeholder="C00001, C00002, C00003"
-                  className="min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm"
-                  maxLength={10000}
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Informe os códigos separados por espaço, vírgula ou quebra de linha. A campanha
-                  não será enviada para toda a base automaticamente.
-                </p>
+              <div className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-3.5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="campaign-card-codes" className="text-xs font-semibold text-primary">
+                    Clientes da campanha (CardCode SAP)
+                  </Label>
+                  <textarea
+                    id="campaign-card-codes"
+                    value={audienceCardCodesText}
+                    onChange={(event) => {
+                      setAudienceCardCodesText(event.target.value);
+                      setPreviewResult(null);
+                      setPreviewConfirmed(false);
+                    }}
+                    placeholder="C00001, C00002, C00003"
+                    className="min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm"
+                    maxLength={10000}
+                  />
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <p className="text-[11px] text-muted-foreground">
+                      Separe os códigos por espaço, vírgula ou quebra de linha. A prévia não envia
+                      nenhuma mensagem.
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={handleRunPreview}
+                      disabled={isPreviewLoading || parsedAudienceCardCodes.length === 0}
+                      className="h-8 gap-1.5 shrink-0"
+                    >
+                      {isPreviewLoading ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Eye className="size-3.5" />
+                      )}
+                      Prévia no SAP
+                    </Button>
+                  </div>
+                </div>
+
+                {previewResult && (
+                  <div className="rounded-md border border-border/70 bg-background p-3 space-y-2.5 text-xs">
+                    <div className="font-semibold text-foreground flex items-center justify-between">
+                      <span>Resultado da Prévia no SAP</span>
+                      <Badge variant="outline" className="text-[11px]">
+                        {previewResult.finalRecipientsCount} destinatário(s) final(is)
+                      </Badge>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                      <div className="p-2 rounded bg-muted/40 border border-border/50">
+                        <span className="text-muted-foreground block">Informados:</span>
+                        <strong className="text-sm">{previewResult.uniqueInformedCount}</strong>
+                      </div>
+                      <div className="p-2 rounded bg-muted/40 border border-border/50">
+                        <span className="text-muted-foreground block">Encontrados no SAP:</span>
+                        <strong className="text-sm">{previewResult.foundCount}</strong>
+                      </div>
+                      <div className="p-2 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400">
+                        <span className="block">Destinatários finais:</span>
+                        <strong className="text-sm">{previewResult.finalRecipientsCount}</strong>
+                      </div>
+                      <div className="p-2 rounded bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-400">
+                        <span className="block">Não encontrados:</span>
+                        <strong className="text-sm">{previewResult.notFoundCodes.length}</strong>
+                      </div>
+                      <div className="p-2 rounded bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400">
+                        <span className="block">Sem consentimento:</span>
+                        <strong className="text-sm">{previewResult.noConsentCount}</strong>
+                      </div>
+                      <div className="p-2 rounded bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400">
+                        <span className="block">Sem telefone / Subgrupo:</span>
+                        <strong className="text-sm">
+                          {previewResult.invalidPhoneCount} / {previewResult.blockedSubgroupCount}
+                        </strong>
+                      </div>
+                    </div>
+
+                    {previewResult.notFoundCodes.length > 0 && (
+                      <div className="p-2 rounded bg-rose-500/5 border border-rose-500/20 text-[11px]">
+                        <span className="font-semibold text-rose-600 dark:text-rose-400">
+                          CardCodes não encontrados no SAP:
+                        </span>{" "}
+                        <span className="font-mono break-all">
+                          {previewResult.notFoundCodes.join(", ")}
+                        </span>
+                      </div>
+                    )}
+
+                    <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={previewConfirmed}
+                        onChange={(e) => setPreviewConfirmed(e.target.checked)}
+                        className="mt-0.5 rounded border-border"
+                      />
+                      <span className="text-[11px] font-medium text-foreground">
+                        Confirmo que conferi a prévia acima e autorizo a ativação da campanha para{" "}
+                        <strong>{previewResult.finalRecipientsCount}</strong> destinatário(s)
+                        elegível(is).
+                      </span>
+                    </label>
+                  </div>
+                )}
               </div>
             )}
 
@@ -355,35 +516,57 @@ export function ScheduleModal({
               </Select>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="sch-time" className="flex items-center justify-between">
-                <span>Horário de Execução</span>
-                <span className="text-[11px] font-normal text-muted-foreground">
-                  (Horário Comercial: 08:00 às 18:00)
-                </span>
-              </Label>
-              <Input
-                id="sch-time"
-                type="time"
-                min="08:00"
-                max="18:00"
-                value={runTime}
-                onChange={(e) => setRunTime(e.target.value)}
-                className={`font-mono text-sm ${!isTimeValid ? "border-destructive text-destructive" : ""}`}
-                required
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="sch-time" className="flex items-center justify-between">
+                  <span>Horário de Execução</span>
+                  <span className="text-[10px] font-normal text-muted-foreground">
+                    (08:00 às 18:00)
+                  </span>
+                </Label>
+                <Input
+                  id="sch-time"
+                  type="time"
+                  min="08:00"
+                  max="18:00"
+                  value={runTime}
+                  onChange={(e) => setRunTime(e.target.value)}
+                  className={`font-mono text-sm ${!isTimeValid ? "border-destructive text-destructive" : ""}`}
+                  required
+                />
+              </div>
 
-              {!isTimeValid ? (
-                <p className="text-xs text-destructive flex items-center gap-1 mt-1 font-medium">
-                  <AlertCircle className="size-3.5 shrink-0" />
-                  Horário fora do intervalo comercial. Escolha entre 08:00 e 18:00.
-                </p>
-              ) : (
-                <p className="text-[11px] text-muted-foreground">
-                  Disparo exclusivo via WhatsApp em dias úteis no fuso de Belém (UTC-3).
-                </p>
-              )}
+              <div className="space-y-1.5">
+                <Label htmlFor="sch-cap" className="flex items-center justify-between">
+                  <span>Limite por Execução</span>
+                  <span className="text-[10px] font-normal text-muted-foreground">
+                    (Opcional)
+                  </span>
+                </Label>
+                <Input
+                  id="sch-cap"
+                  type="number"
+                  min={1}
+                  max={5000}
+                  value={maxDispatchesText}
+                  onChange={(e) => setMaxDispatchesText(e.target.value)}
+                  placeholder="Usar padrão global"
+                  className="text-sm"
+                />
+              </div>
             </div>
+
+            {!isTimeValid ? (
+              <p className="text-xs text-destructive flex items-center gap-1 mt-1 font-medium">
+                <AlertCircle className="size-3.5 shrink-0" />
+                Horário fora do intervalo comercial. Escolha entre 08:00 e 18:00.
+              </p>
+            ) : (
+              <p className="text-[11px] text-muted-foreground">
+                Disparo exclusivo via WhatsApp em dias úteis no fuso de Belém (UTC-3). O que exceder
+                o limite por execução fica pendente para a próxima rodada.
+              </p>
+            )}
 
             <div className="rounded-md border border-emerald-500/20 bg-emerald-500/5 p-3 text-xs text-muted-foreground space-y-1">
               <div className="font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
@@ -391,11 +574,12 @@ export function ScheduleModal({
               </div>
               <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
                 <li>
-                  Canal único: <strong>somente WhatsApp</strong> com validação de Opt-Out no SAP (
-                  <code>U_RecebePesquisa</code>).
+                  Canal único: <strong>somente WhatsApp</strong> com validação de consentimento no
+                  SAP (<code>U_RecebePesquisa</code>).
                 </li>
                 <li>
-                  Disparos ocorrem <strong>apenas em dias úteis</strong> (08:00 às 18:00).
+                  Disparos ocorrem <strong>apenas em dias úteis</strong> (08:00 às 18:00),
+                  incluindo no primeiro dia útil os aniversários de sábados, domingos e feriados.
                 </li>
               </ul>
             </div>
@@ -405,8 +589,20 @@ export function ScheduleModal({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
-            <Button type="submit" disabled={isSaving || !templateId || !isTimeValid}>
-              {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+            <Button
+              type="submit"
+              disabled={
+                isSaving ||
+                !templateId ||
+                !isTimeValid ||
+                (dispatchCategory === "one_off" && (!previewResult || !previewConfirmed))
+              }
+            >
+              {isSaving ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : dispatchCategory === "one_off" && previewConfirmed ? (
+                <CheckCircle2 className="mr-1.5 h-4 w-4" />
+              ) : null}
               Salvar Agendamento
             </Button>
           </DialogFooter>
