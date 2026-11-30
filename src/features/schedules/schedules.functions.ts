@@ -112,8 +112,15 @@ export const createSchedule = createServerFn({ method: "POST" })
       .select("id")
       .single();
 
-    if (error && (error.code === "PGRST204" || error.message?.includes("max_dispatches_per_run"))) {
+    if (
+      error &&
+      (error.code === "PGRST204" ||
+        error.code === "42703" ||
+        error.message?.includes("max_dispatches_per_run") ||
+        error.message?.includes("audience_card_codes"))
+    ) {
       delete insertPayload.max_dispatches_per_run;
+      delete insertPayload.audience_card_codes;
       const retry = await supabaseAdmin
         .from("schedules")
         .insert(insertPayload as never)
@@ -145,7 +152,7 @@ export const toggleSchedule = createServerFn({ method: "POST" })
     if (data.enabled) {
       const { data: sch } = await supabaseAdmin
         .from("schedules")
-        .select("id, period, audience_card_codes")
+        .select("*")
         .eq("id", data.id)
         .maybeSingle();
 

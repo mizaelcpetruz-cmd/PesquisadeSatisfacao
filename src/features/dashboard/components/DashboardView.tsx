@@ -82,19 +82,46 @@ export function DashboardView() {
   const fetchMetrics = useServerFn(getDashboardMetrics);
   const [selectedCategory, setSelectedCategory] = useState<DashboardCategoryKey>("nps");
 
-  const { data: metrics, isLoading } = useQuery({
+  const {
+    data: metrics,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ["dashboard-metrics"],
     queryFn: () => fetchMetrics(),
     staleTime: 30_000,
     refetchInterval: 60_000,
   });
 
-  if (isLoading || !metrics) {
+  if (isLoading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] gap-3">
         <Loader2 className="size-8 animate-spin text-primary" />
         <p className="text-sm text-muted-foreground">Carregando indicadores do Painel Geral...</p>
       </div>
+    );
+  }
+
+  if (isError || !metrics) {
+    return (
+      <Card className="border-destructive/40 bg-destructive/5">
+        <CardContent className="flex flex-col items-center justify-center py-12 text-center gap-3">
+          <p className="text-sm font-semibold text-destructive">
+            {error instanceof Error
+              ? error.message
+              : "Não foi possível carregar os indicadores do Painel Geral."}
+          </p>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="px-3.5 py-1.5 rounded-md bg-primary text-primary-foreground text-xs font-medium hover:opacity-90"
+          >
+            Tentar Novamente
+          </button>
+        </CardContent>
+      </Card>
     );
   }
 

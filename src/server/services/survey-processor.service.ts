@@ -206,7 +206,7 @@ export class SurveyProcessorService {
     if (autoDispatchPaused === undefined || globalMaxDispatches === undefined) {
       const { data: rawSettings } = await supabaseAdmin
         .from("app_settings")
-        .select("auto_dispatch_paused, max_dispatches_per_run")
+        .select("*")
         .eq("id", 1)
         .maybeSingle();
 

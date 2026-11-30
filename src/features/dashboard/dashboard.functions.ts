@@ -105,13 +105,23 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
     const pageSize = 1000;
 
     while (true) {
-      const { data: chunk, error } = await supabase
+      let { data: chunk, error } = await supabase
         .from("surveys")
-        .select(
-          "id, status, dispatch_category, score, comment, sent_at, answered_at, created_at, card_code, card_name, sap_doc_entry, sap_doc_num, invoice_date, invoice_total, rendered_message, message_templates(id, name, type)",
-        )
+        .select("*, message_templates(id, name, type)")
         .eq("environment", currentEnv)
         .range(page * pageSize, (page + 1) * pageSize - 1);
+
+      if (error) {
+        const fallback = await supabase
+          .from("surveys")
+          .select(
+            "id, status, score, comment, sent_at, answered_at, created_at, card_code, card_name, sap_doc_entry, sap_doc_num, invoice_date, invoice_total, rendered_message, message_templates(id, name, type)",
+          )
+          .eq("environment", currentEnv)
+          .range(page * pageSize, (page + 1) * pageSize - 1);
+        chunk = fallback.data as never;
+        error = fallback.error;
+      }
 
       if (error) {
         console.error("[Dashboard Server] Erro ao buscar dados:", error.message);
