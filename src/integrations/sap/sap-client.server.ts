@@ -397,6 +397,89 @@ export async function listClosedInvoices(opts: {
 export const listInvoices = listClosedInvoices;
 
 /**
+ * Validates whether an SAP invoice meets all eligibility criteria for receiving a satisfaction survey:
+ * - Closed status (bost_Close / C)
+ * - Not cancelled or a cancellation document
+ * - Effective sale operation (CFOP / Usage)
+ */
+export function validateSapInvoiceEligibility(inv: InvoiceListItem): {
+  valid: boolean;
+  reason?: string;
+} {
+  const isClosed = inv.DocumentStatus === "bost_Close" || inv.DocumentStatus === "C";
+  if (!isClosed) {
+    return {
+      valid: false,
+      reason: `Nota Fiscal não está com status fechado no SAP (DocumentStatus: ${inv.DocumentStatus ?? "desconhecido"}).`,
+    };
+  }
+
+  const isCancellation =
+    inv.CancelStatus === "csCancellation" ||
+    inv.CancelStatus === "csYes" ||
+    inv.Cancelled === "tYES" ||
+    inv.Cancelled === "Y";
+
+  const isNonCancelled =
+    inv.CancelStatus === "csNo" || inv.Cancelled === "tNO" || inv.Cancelled === "N";
+
+  if (isCancellation || !isNonCancelled) {
+    return {
+      valid: false,
+      reason: "Nota Fiscal consta como cancelada ou estornada no SAP.",
+    };
+  }
+
+  if (inv.DocumentLines && !isEffectiveSaleOperation(inv.DocumentLines)) {
+    return {
+      valid: false,
+      reason: "Nota Fiscal não corresponde a uma operação de venda elegível (CFOP/Utilização excluídos).",
+    };
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Fetches a single invoice by DocEntry directly from SAP Service Layer.
+ */
+export async function getInvoiceByDocEntry(docEntry: number): Promise<InvoiceListItem | null> {
+  const select = [
+    "DocEntry",
+    "DocNum",
+    "DocDate",
+    "CardCode",
+    "CardName",
+    "DocTotal",
+    "Series",
+    "DocumentStatus",
+    "Cancelled",
+    "CancelStatus",
+    "SequenceSerial",
+    "SalesPersonCode",
+    "BPL_IDAssignedToInvoice",
+    "BPLName",
+    "DocumentLines",
+  ].join(",");
+
+  try {
+    const res = await slFetch(`/Invoices(${docEntry})?$select=${select}`);
+    if (!res.ok) {
+      if (res.status === 404) return null;
+      const resFallback = await slFetch(
+        `/Invoices(${docEntry})?$select=DocEntry,DocNum,DocDate,CardCode,CardName,DocTotal,Series,DocumentStatus,Cancelled,CancelStatus,DocumentLines`,
+      );
+      if (!resFallback.ok) return null;
+      return (await resFallback.json()) as InvoiceListItem;
+    }
+    return (await res.json()) as InvoiceListItem;
+  } catch (err) {
+    console.error(`[SAP Client] Erro ao buscar fatura DocEntry ${docEntry}:`, err);
+    return null;
+  }
+}
+
+/**
  * Clears the in-memory Business Partner contact cache.
  */
 export function clearBpContactCache(cardCode?: string): void {
@@ -423,17 +506,17 @@ export async function getBusinessPartnerContact(
     }
   }
 
-  // 1. Try querying with U_Subgrupo
-  let path = `/BusinessPartners('${encodeURIComponent(cardCode)}')?$select=CardCode,CardName,Phone1,Phone2,Cellular,EmailAddress,ContactPerson,ContactEmployees,GroupCode,U_Subgrupo`;
+  // 1. Try querying with U_Subgrupo and U_RecebePesquisa
+  let path = `/BusinessPartners('${encodeURIComponent(cardCode)}')?$select=CardCode,CardName,Phone1,Phone2,Cellular,EmailAddress,ContactPerson,ContactEmployees,GroupCode,U_Subgrupo,U_RecebePesquisa`;
   let res = await slFetch(path);
 
-  // 2. If 400 (e.g. UDF not configured in SAP), fallback to standard SAP B1 fields
+  // 2. If 400 (e.g. U_Subgrupo not configured), try with U_RecebePesquisa only
   if (!res.ok && res.status === 400) {
-    path = `/BusinessPartners('${encodeURIComponent(cardCode)}')?$select=CardCode,CardName,Phone1,Phone2,Cellular,EmailAddress,ContactPerson,ContactEmployees,GroupCode`;
+    path = `/BusinessPartners('${encodeURIComponent(cardCode)}')?$select=CardCode,CardName,Phone1,Phone2,Cellular,EmailAddress,ContactPerson,ContactEmployees,GroupCode,U_RecebePesquisa`;
     res = await slFetch(path);
   }
 
-  // 3. If still failing with 400, fallback to basic endpoint
+  // 3. If still failing with 400, fallback to full entity endpoint (returns all fields including UDFs)
   if (!res.ok && res.status === 400) {
     path = `/BusinessPartners('${encodeURIComponent(cardCode)}')`;
     res = await slFetch(path);

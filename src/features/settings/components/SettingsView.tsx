@@ -27,6 +27,10 @@ export function SettingsView() {
     email_template_subject: "Pesquisa de Satisfação Petruz",
     email_template_body: "",
     current_environment: "test",
+    winback_enabled: true,
+    inactivity_days_threshold: 120,
+    winback_cooldown_days: 30,
+    winback_min_historical_orders: 1,
   });
 
   // 1. Query App Settings

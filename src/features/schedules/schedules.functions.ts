@@ -14,14 +14,28 @@ const ScheduleCreateSchema = z.object({
     }),
 });
 
+function isRelationshipPeriodOrName(period: string, name?: string): boolean {
+  if (period.trim().toLowerCase().startsWith("rel:")) return true;
+  if (name && /\[(REATIVA|ANIVERS|PONTUAL)/i.test(name)) return true;
+  return false;
+}
+
 export const createSchedule = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => ScheduleCreateSchema.parse(input))
   .handler(async ({ data, context }) => {
     await assertRoles(context, ["admin", "operador"]);
+
+    // Scope guard for NPS Pilot: block creation of unimplemented relationship schedules on the server
+    if (isRelationshipPeriodOrName(data.period, data.name)) {
+      throw new Error(
+        "Os agendamentos automáticos de relacionamento estão bloqueados durante o piloto de NPS.",
+      );
+    }
+
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    const { data: row, error } = await supabaseAdmin
+    let { data: row, error } = await supabaseAdmin
       .from("schedules")
       .insert({
         name: data.name,
@@ -33,7 +47,24 @@ export const createSchedule = createServerFn({ method: "POST" })
       .select("id")
       .single();
 
-    if (error) throw new Error(error.message);
+    // Compatibility fallback if legacy schedules_period_check constraint has not been migrated yet
+    if (error && (error.code === "23514" || error.message.includes("schedules_period_check"))) {
+      const retry = await supabaseAdmin
+        .from("schedules")
+        .insert({
+          name: data.name,
+          period: "yesterday",
+          template_id: data.templateId,
+          run_time: data.runTime,
+          enabled: true,
+        })
+        .select("id")
+        .single();
+      row = retry.data;
+      error = retry.error;
+    }
+
+    if (error || !row) throw new Error(error?.message || "Falha ao criar agendamento.");
     return { ok: true, id: row.id };
   });
 
@@ -50,6 +81,20 @@ export const toggleSchedule = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertRoles(context, ["admin", "operador"]);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+    if (data.enabled) {
+      const { data: existing } = await supabaseAdmin
+        .from("schedules")
+        .select("name, period")
+        .eq("id", data.id)
+        .maybeSingle();
+
+      if (existing && isRelationshipPeriodOrName(existing.period || "", existing.name || "")) {
+        throw new Error(
+          "Agendamentos de relacionamento não podem ser ativados durante o piloto de NPS.",
+        );
+      }
+    }
 
     const { error } = await supabaseAdmin
       .from("schedules")

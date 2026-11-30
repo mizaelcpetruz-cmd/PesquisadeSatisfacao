@@ -10,9 +10,14 @@ import { Button } from "@/components/ui/button";
 import { Send, Loader2, RefreshCw } from "lucide-react";
 import { StatusBadge } from "./StatusBadge";
 import { ScoreBadge } from "./ScoreBadge";
+import { Badge } from "@/components/ui/badge";
 import { formatLocalizedDateTime } from "@/core/utils/date.utils";
 import { formatDisplayPhone } from "@/core/utils/phone.utils";
-import type { SurveyRecord } from "../types";
+import {
+  getSurveyDispatchCategory,
+  getSurveyDispatchCategoryLabel,
+  type SurveyRecord,
+} from "../types";
 
 interface SurveysTableProps {
   surveys: SurveyRecord[];
@@ -35,6 +40,7 @@ export function SurveysTable({
         <TableHeader className="bg-muted/50">
           <TableRow>
             <TableHead>Data / Hora</TableHead>
+            <TableHead>Tipo de Disparo</TableHead>
             <TableHead>NF</TableHead>
             <TableHead className="w-[70px] text-center">Filial</TableHead>
             <TableHead>Cliente</TableHead>
@@ -51,21 +57,27 @@ export function SurveysTable({
           {surveys.length === 0 ? (
             <TableRow>
               <TableCell
-                colSpan={onResend ? 11 : 10}
+                colSpan={onResend ? 12 : 11}
                 className="text-center py-8 text-muted-foreground"
               >
-                Nenhum registro de pesquisa encontrado para os filtros selecionados.
+                Nenhum registro de pesquisa ou disparo encontrado para os filtros selecionados.
               </TableCell>
             </TableRow>
           ) : (
             surveys.map((s) => {
               const isResending = resendingId === s.id;
               const isRefreshing = refreshingCardCode === s.card_code;
+              const dispatchCategory = getSurveyDispatchCategory(s);
 
               return (
                 <TableRow key={s.id} className="hover:bg-muted/30 transition-colors">
                   <TableCell className="text-xs font-mono text-muted-foreground whitespace-nowrap">
                     {formatLocalizedDateTime(s.created_at)}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    <Badge variant="outline" className="text-[11px] font-medium">
+                      {getSurveyDispatchCategoryLabel(dispatchCategory)}
+                    </Badge>
                   </TableCell>
                   <TableCell className="font-semibold">{s.sap_doc_num ?? "—"}</TableCell>
                   <TableCell className="text-center font-mono font-medium text-sm">
@@ -103,7 +115,9 @@ export function SurveysTable({
                     </div>
                   </TableCell>
                   <TableCell>
-                    <StatusBadge status={s.status} />
+                    <StatusBadge
+                      status={s.status === "answered" && s.score == null ? "sent" : s.status}
+                    />
                   </TableCell>
                   <TableCell>
                     <ScoreBadge score={s.score} />

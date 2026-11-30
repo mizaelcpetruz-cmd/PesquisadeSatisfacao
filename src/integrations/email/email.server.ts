@@ -3,7 +3,7 @@
  * Reads configurations strictly from `src/core/config/email.config.ts`.
  */
 import nodemailer from "nodemailer";
-import type { Transporter } from "nodemailer";
+import type { Transporter, TransportOptions } from "nodemailer";
 import { getEmailConfig } from "@/core/config/email.config";
 
 export interface SendEmailOptions {
@@ -40,7 +40,7 @@ function getTransporter(): Transporter {
     connectionTimeout: config.connectionTimeout,
     greetingTimeout: config.greetingTimeout,
     socketTimeout: config.socketTimeout,
-  } as nodemailer.TransportOptions);
+  } as TransportOptions);
 
   return sharedTransporter;
 }

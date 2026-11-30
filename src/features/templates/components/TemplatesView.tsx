@@ -12,12 +12,14 @@ import { TemplateModal } from "./TemplateModal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { Plus, Pencil, Trash2, MessageSquare, Loader2, Power } from "lucide-react";
 import {
   getNormalizedCategory,
   getTemplateScoreRange,
   isTemplateActive,
+  isRelationshipCategory,
   type MessageTemplateItem,
 } from "../types";
 
@@ -25,6 +27,7 @@ export function TemplatesView() {
   const qc = useQueryClient();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<MessageTemplateItem | null>(null);
+  const [filterTab, setFilterTab] = useState<"all" | "nps" | "relacionamento">("all");
 
   const createTpl = useServerFn(createMessageTemplate);
   const updateTpl = useServerFn(updateMessageTemplate);
@@ -127,47 +130,74 @@ export function TemplatesView() {
     toggleMutation.mutate({ id: t.id, active: !currentActive });
   };
 
+  const filteredTemplates = templates.filter((t) => {
+    const cat = getNormalizedCategory(t.type, t.name);
+    if (filterTab === "nps") return !isRelationshipCategory(cat);
+    if (filterTab === "relacionamento") return isRelationshipCategory(cat);
+    return true;
+  });
+
+  const countNps = templates.filter(
+    (t) => !isRelationshipCategory(getNormalizedCategory(t.type, t.name)),
+  ).length;
+  const countRel = templates.filter((t) =>
+    isRelationshipCategory(getNormalizedCategory(t.type, t.name)),
+  ).length;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Modelos de Mensagens</h1>
+          <h1 className="text-2xl font-bold tracking-tight">
+            Central de Modelos de Mensagens (WhatsApp)
+          </h1>
           <p className="text-sm text-muted-foreground">
-            Configure os textos de envio inicial, respostas por intervalo de notas, encerramento
-            final e descadastro (SAIR).
+            Cadastre em um único lugar os modelos de disparo via WhatsApp para Pesquisas NPS,
+            Relacionamento (Reativação, Aniversários, Comunicados) e Descadastro (SAIR).
           </p>
         </div>
         <Button onClick={handleOpenCreate} className="h-9 gap-1.5 font-medium shadow-sm">
           <Plus className="size-4" />
-          Novo Modelo
+          Novo Modelo WhatsApp
         </Button>
       </div>
+
+      <Tabs
+        value={filterTab}
+        onValueChange={(v) => setFilterTab(v as "all" | "nps" | "relacionamento")}
+      >
+        <TabsList>
+          <TabsTrigger value="all">Todos ({templates.length})</TabsTrigger>
+          <TabsTrigger value="nps">NPS ({countNps})</TabsTrigger>
+          <TabsTrigger value="relacionamento">Relacionamento ({countRel})</TabsTrigger>
+        </TabsList>
+      </Tabs>
 
       {isLoading ? (
         <div className="flex flex-col items-center justify-center min-h-[300px] gap-3">
           <Loader2 className="size-8 animate-spin text-primary" />
           <p className="text-sm text-muted-foreground">Carregando modelos de mensagens...</p>
         </div>
-      ) : templates.length === 0 ? (
+      ) : filteredTemplates.length === 0 ? (
         <Card className="border-dashed border-border/80">
           <CardContent className="flex flex-col items-center justify-center py-12 text-center space-y-3">
             <div className="p-3 rounded-full bg-primary/10">
               <MessageSquare className="size-6 text-primary" />
             </div>
             <div>
-              <h3 className="font-semibold text-base">Nenhum modelo cadastrado</h3>
+              <h3 className="font-semibold text-base">Nenhum modelo cadastrado nesta categoria</h3>
               <p className="text-sm text-muted-foreground">
-                Crie um modelo padrão para enviar pesquisas aos seus clientes.
+                Crie um modelo de mensagem WhatsApp para utilizar nos disparos e agendamentos.
               </p>
             </div>
             <Button onClick={handleOpenCreate} size="sm" className="gap-1">
-              <Plus className="size-4" /> Criar Primeiro Modelo
+              <Plus className="size-4" /> Criar Modelo WhatsApp
             </Button>
           </CardContent>
         </Card>
       ) : (
         <div className="grid gap-4 grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {templates.map((t) => {
+          {filteredTemplates.map((t) => {
             const active = isTemplateActive(t);
             const cat = getNormalizedCategory(t.type, t.name);
             const range = getTemplateScoreRange(t);
@@ -207,14 +237,20 @@ export function TemplatesView() {
 
                         <Badge variant="outline" className="text-[10px]">
                           {(() => {
-                            if (cat === "inicial") return "📩 Inicial";
-                            if (cat === "sair") return "🚪 Sair";
+                            if (cat === "inicial") return "📩 NPS · Inicial";
+                            if (cat === "sair") return "🚪 WhatsApp · Sair";
+                            if (cat === "reativacao") return "🔄 Relacionamento · Reativação";
+                            if (cat === "aniversario_cliente")
+                              return "🎂 Relacionamento · Aniversário Cliente";
+                            if (cat === "aniversario_empresa")
+                              return "🎉 Relacionamento · Aniversário Empresa";
+                            if (cat === "pontual") return "💬 Relacionamento · Pontual";
                             if (cat === "intervalo" && range) {
                               return range.min === range.max
-                                ? `🎯 Intervalo: Nota ${range.min}`
-                                : `🎯 Intervalo: Notas ${range.min} a ${range.max}`;
+                                ? `🎯 NPS · Nota ${range.min}`
+                                : `🎯 NPS · Notas ${range.min} a ${range.max}`;
                             }
-                            return "🎯 Intervalo";
+                            return "🎯 NPS · Intervalo";
                           })()}
                         </Badge>
                       </div>

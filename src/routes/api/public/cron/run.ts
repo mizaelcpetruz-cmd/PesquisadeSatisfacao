@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import crypto from "crypto";
+import { isHighEntropySecret, getSafeBaseUrl } from "@/core/config/env.server";
 import { LogCleanupService } from "@/server/services/log-cleanup.service";
 import { ConnectionCheckService } from "@/server/services/connection-check.service";
 import { SurveyRetryService } from "@/server/services/survey-retry.service";
@@ -8,12 +9,22 @@ import { getBrazilTimeString } from "@/core/utils/date.utils";
 
 /**
  * Public cron endpoint. Configure pg_cron (or external scheduler) to POST here.
- * Auth: requires `apikey` or `x-cron-key` header with timing-safe comparison.
+ * Auth: strictly requires `apikey` or `x-cron-key` matching CRON_SECRET with timing-safe comparison.
  */
 function isAuthorizedKey(providedKey: string | null): boolean {
   if (!providedKey) return false;
-  const expectedKey = process.env.CRON_SECRET || process.env.SUPABASE_PUBLISHABLE_KEY;
-  if (!expectedKey) return false;
+  const expectedKey = process.env.CRON_SECRET;
+  if (!expectedKey) {
+    console.error("[CRON] Execução bloqueada: CRON_SECRET não configurado no servidor.");
+    return false;
+  }
+
+  if (process.env.NODE_ENV === "production" && !isHighEntropySecret(expectedKey)) {
+    console.error(
+      "[CRON] Execução bloqueada: CRON_SECRET deve ter no mínimo 32 caracteres aleatórios com alta entropia em produção.",
+    );
+    return false;
+  }
 
   try {
     const a = Buffer.from(providedKey);
@@ -74,7 +85,7 @@ export const Route = createFileRoute("/api/public/cron/run")({
         const emailSubject =
           appSettingsRow.email_template_subject || "Pesquisa de Satisfação Petruz";
         const emailBodyRaw = appSettingsRow.email_template_body || "";
-        const baseUrl = new URL(request.url).origin;
+        const baseUrl = getSafeBaseUrl(request);
 
         // 2. REGRA: Teste de Conexão Diário (notifica supervisores via e-mail se houver falha de infraestrutura)
         await ConnectionCheckService.checkAllConnections();

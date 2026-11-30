@@ -3,6 +3,7 @@
  * Uses Zenvia API v2.
  */
 import { getZenviaConfig } from "@/core/config/zenvia.config";
+import { generateSurveyToken } from "@/core/security/survey-token";
 import type {
   SendWhatsAppTextOptions,
   SendWhatsAppTemplateOptions,
@@ -107,9 +108,14 @@ export function buildTemplateVariables(data: {
   };
 
   if (data.surveyId) {
+    const token = generateSurveyToken(data.surveyId);
     vars.id_pedido = data.surveyId;
+    vars.token = token;
     if (data.baseUrl) {
-      vars.nota_url = `${data.baseUrl}/api/public/nps/responder?pedido=${data.surveyId}&nota=`;
+      vars.nota_url = `${data.baseUrl}/api/public/nps/responder?pedido=${data.surveyId}&token=${token}&nota=`;
+      const trackingUrl = `${data.baseUrl}/api/public/campanha/acesso?id=${data.surveyId}&token=${token}`;
+      vars.link_interacao = trackingUrl;
+      vars.link_campanha = trackingUrl;
     }
   }
 

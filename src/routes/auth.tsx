@@ -3,6 +3,6 @@ import { LoginForm } from "@/features/auth";
 
 export const Route = createFileRoute("/auth")({
   ssr: false,
-  head: () => ({ meta: [{ title: "Entrar — Pesquisa Petruz" }] }),
+  head: () => ({ meta: [{ title: "Entrar — Petruz Conecta" }] }),
   component: LoginForm,
 });

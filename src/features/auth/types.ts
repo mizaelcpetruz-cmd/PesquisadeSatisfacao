@@ -3,7 +3,7 @@ export interface UserProfileAccess {
   email: string | null;
   fullName: string | null;
   phone: string | null;
-  status: "approved";
+  status: "approved" | "pending" | "disabled";
   role: "supervisor" | "operador";
   requirePasswordChange: boolean;
   currentEnvironment: "test" | "production";

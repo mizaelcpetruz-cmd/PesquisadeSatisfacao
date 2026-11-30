@@ -83,11 +83,11 @@ export function SalesView() {
           prev?.map((s) =>
             s.cardCode === cardCode
               ? {
-                  ...s,
-                  phone: updated.phone,
-                  contactName: updated.contactName ?? s.contactName,
-                  email: updated.email ?? s.email,
-                }
+                ...s,
+                phone: updated.phone,
+                contactName: updated.contactName ?? s.contactName,
+                email: updated.email ?? s.email,
+              }
               : s,
           ) ?? [],
       );
@@ -205,10 +205,10 @@ export function SalesView() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Notas Fiscais de Saída (SAP B1)</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Envio Manual</h1>
           <p className="text-sm text-muted-foreground">
-            Consulte as Notas Fiscais de Saída emitidas no SAP e envie pesquisas de satisfação por
-            lote ou individualmente.
+            Consulte as Notas Fiscais de Saída emitidas no SAP e realize o envio manual de pesquisas
+            por lote ou individualmente.
           </p>
         </div>
         <div className="flex items-center gap-2">

@@ -87,6 +87,19 @@ export class SurveyProcessorService {
 
       const periodStr = (sch.period as string) || "day";
 
+      // Agendamentos de Relacionamento: bloqueados no servidor durante o piloto de NPS.
+      // NÃO atualiza last_run_at para não registrar uma execução que não ocorreu.
+      const isRelationshipSchedule =
+        periodStr.startsWith("rel:") ||
+        /\[(REATIVA|ANIVERS|PONTUAL)/i.test(sch.name || "");
+
+      if (isRelationshipSchedule) {
+        console.warn(
+          `[SurveyProcessorService] Agendamento de relacionamento "${sch.name}" (${periodStr}) bloqueado no servidor (fora do escopo do piloto de NPS). last_run_at preservado.`,
+        );
+        continue;
+      }
+
       // Verificação para agendamentos da semana vigente ("week:1" a "week:5" ou "week")
       if (periodStr.startsWith("week")) {
         let targetWeekday = 5; // Padrão: Sexta-feira
@@ -141,19 +154,27 @@ export class SurveyProcessorService {
             .from("surveys")
             .select("id")
             .eq("sap_doc_entry", inv.DocEntry)
-            .in("status", ["sent", "answered"])
+            .eq("environment", currentEnv)
+            .in("status", ["sent", "sent_email", "answered", "pending"])
             .limit(1);
 
           if (existing && existing.length > 0) {
             continue;
           }
 
-          // 2. Buscar informações do Parceiro de Negócios
-          const bp = await getBusinessPartnerContact(inv.CardCode).catch(() => null);
+          // 2. Buscar informações do Parceiro de Negócios (fail-closed se SAP indisponível)
+          const bp = await getBusinessPartnerContact(inv.CardCode, true).catch(() => null);
+          if (!bp) {
+            console.warn(
+              `[SurveyProcessorService] Parceiro ${inv.CardCode} não confirmado no SAP. Abortando envio para NFe ${docIdent}.`,
+            );
+            failed++;
+            continue;
+          }
 
           // 3. Regra de Consentimento do Cliente (LGPD / Opt-Out: U_RecebePesquisa = 0)
           const recebePesquisa =
-            bp?.U_RecebePesquisa != null ? String(bp.U_RecebePesquisa).trim() : "1";
+            bp.U_RecebePesquisa != null ? String(bp.U_RecebePesquisa).trim() : "1";
           if (recebePesquisa === "0") {
             console.log(
               `[SurveyProcessorService] [Opt-Out] Parceiro ${inv.CardCode} optou por não receber pesquisas (U_RecebePesquisa = 0). Ignorando envio para NFe ${docIdent}.`,
@@ -311,11 +332,13 @@ export class SurveyProcessorService {
 
               sent++;
             } else {
-              const res = await sendWhatsAppText({ to: phone, text: rendered });
+              const finalRendered = renderTemplate(tpl.body, zenviaFields);
+              const res = await sendWhatsAppText({ to: phone, text: finalRendered });
               await supabaseAdmin
                 .from("surveys")
                 .update({
                   status: "sent",
+                  rendered_message: finalRendered,
                   sent_at: new Date().toISOString(),
                   zenvia_message_id: res.id,
                 })

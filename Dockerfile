@@ -14,13 +14,19 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=4046
+ENV TRUST_PROXY=true
+ENV TRUSTED_PROXY_HEADER=x-forwarded-for
+ENV ZENVIA_WEBHOOK_REQUIRE_SIGNATURE=true
 
 COPY package*.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev && npm cache clean --force
 
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/vite.config.ts ./vite.config.ts
+COPY --from=builder --chown=node:node /app/dist ./dist
+COPY --from=builder --chown=node:node /app/vite.config.ts ./vite.config.ts
+RUN chown -R node:node /app
 
-EXPOSE 8080
+USER node
+
+EXPOSE 4046
 
 CMD ["npm", "run", "start"]

@@ -16,14 +16,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Loader2, Clock, Calendar, ShieldCheck, AlertCircle } from "lucide-react";
+import { Loader2, Calendar, ShieldCheck, AlertCircle, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { isCommercialHour } from "@/core/utils/date.utils";
+
+export type DispatchCategory =
+  | "nps"
+  | "winback"
+  | "customer_birthday"
+  | "company_anniversary"
+  | "one_off";
 
 interface ScheduleModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   templates: Array<{ id: string; name: string }>;
+  defaultInactivityDays?: number;
   onSave: (data: {
     name: string;
     period: string;
@@ -32,6 +40,10 @@ interface ScheduleModalProps {
   }) => Promise<void>;
   isSaving: boolean;
 }
+
+const DISPATCH_CATEGORIES: Array<{ value: DispatchCategory; label: string; disabled?: boolean }> = [
+  { value: "nps", label: "📊 Pesquisa de Satisfação (NPS — Notas Fiscais SAP)" },
+];
 
 const PERIOD_TYPES = [
   { value: "yesterday", label: "Vendas do Dia Anterior (Ontem)" },
@@ -52,22 +64,42 @@ export function ScheduleModal({
   open,
   onOpenChange,
   templates,
+  defaultInactivityDays = 120,
   onSave,
   isSaving,
 }: ScheduleModalProps) {
+  const [dispatchCategory, setDispatchCategory] = useState<DispatchCategory>("nps");
   const [name, setName] = useState("");
   const [periodType, setPeriodType] = useState("yesterday");
-  const [weekday, setWeekday] = useState("5"); // Default: Sexta-feira
-  const [monthDay, setMonthDay] = useState("20"); // Default: Dia 20
+  const [weekday, setWeekday] = useState("5");
+  const [monthDay, setMonthDay] = useState("20");
+  const [inactivityDays, setInactivityDays] = useState(() => String(defaultInactivityDays));
   const [templateId, setTemplateId] = useState("");
   const [runTime, setRunTime] = useState("09:00");
 
   const isTimeValid = useMemo(() => isCommercialHour(runTime), [runTime]);
 
+  const handleDispatchCategoryChange = (cat: DispatchCategory) => {
+    setDispatchCategory(cat);
+    if (cat === "winback") {
+      const days = String(defaultInactivityDays || 120);
+      setInactivityDays(days);
+      setName(`[REATIVAÇÃO ${days}d] Clientes Inativos`);
+    } else if (cat === "customer_birthday") {
+      setName("[ANIVERSÁRIO CLIENTE] Felicitação Diária");
+    } else if (cat === "company_anniversary") {
+      setName("[ANIVERSÁRIO EMPRESA] Parabéns ao Parceiro");
+    } else if (cat === "one_off") {
+      setName("[PONTUAL] Campanha de Relacionamento");
+    } else {
+      setName("");
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!templateId) {
-      return toast.warning("Selecione um modelo de mensagem.");
+      return toast.warning("Selecione um modelo de mensagem WhatsApp.");
     }
 
     if (!isTimeValid) {
@@ -77,17 +109,44 @@ export function ScheduleModal({
     }
 
     let encodedPeriod = periodType;
-    if (periodType === "week") {
-      encodedPeriod = `week:${weekday}`;
-    } else if (periodType === "month") {
-      encodedPeriod = `month:${monthDay}`;
+    let finalName = name.trim();
+
+    if (dispatchCategory === "nps") {
+      if (periodType === "week") {
+        encodedPeriod = `week:${weekday}`;
+      } else if (periodType === "month") {
+        encodedPeriod = `month:${monthDay}`;
+      }
+    } else if (dispatchCategory === "winback") {
+      const days = Math.min(730, Math.max(30, Number(inactivityDays) || 120));
+      encodedPeriod = `rel:winback:${days}`;
+      if (!finalName.toUpperCase().includes("[REATIVA")) {
+        finalName = `[REATIVAÇÃO ${days}d] ${finalName}`;
+      }
+    } else if (dispatchCategory === "customer_birthday") {
+      encodedPeriod = "rel:customer_birthday";
+      if (!finalName.toUpperCase().includes("[ANIVERS")) {
+        finalName = `[ANIVERSÁRIO CLIENTE] ${finalName}`;
+      }
+    } else if (dispatchCategory === "company_anniversary") {
+      encodedPeriod = "rel:company_anniversary";
+      if (!finalName.toUpperCase().includes("[ANIVERS")) {
+        finalName = `[ANIVERSÁRIO EMPRESA] ${finalName}`;
+      }
+    } else if (dispatchCategory === "one_off") {
+      encodedPeriod = "rel:one_off";
+      if (!finalName.toUpperCase().includes("[PONTUAL]")) {
+        finalName = `[PONTUAL] ${finalName}`;
+      }
     }
 
-    await onSave({ name, period: encodedPeriod, templateId, runTime });
+    await onSave({ name: finalName, period: encodedPeriod, templateId, runTime });
+    setDispatchCategory("nps");
     setName("");
     setPeriodType("yesterday");
     setWeekday("5");
     setMonthDay("20");
+    setInactivityDays("120");
     setRunTime("09:00");
   };
 
@@ -97,97 +156,136 @@ export function ScheduleModal({
         <form onSubmit={handleSubmit} className="flex flex-col h-full max-h-[90vh] overflow-hidden">
           <DialogHeader className="p-5 pb-3 border-b border-border/50 shrink-0">
             <DialogTitle className="text-lg font-semibold flex items-center gap-2">
-              <Calendar className="size-5 text-primary" /> Novo Agendamento Automático
+              <Calendar className="size-5 text-primary" /> Novo Agendamento de Disparo (WhatsApp)
             </DialogTitle>
           </DialogHeader>
 
           <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
             <div className="space-y-1">
-              <Label htmlFor="sch-name">Nome do Agendamento</Label>
-              <Input
-                id="sch-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ex: Disparo Semanal Toda Sexta ou Vendas Ontem"
-                required
-              />
-            </div>
-
-            <div className="space-y-1">
-              <Label>Período de Vendas SAP a Consultar</Label>
-              <Select value={periodType} onValueChange={setPeriodType}>
+              <Label>Tipo de Disparo (Somente WhatsApp)</Label>
+              <Select
+                value={dispatchCategory}
+                onValueChange={(v) => handleDispatchCategoryChange(v as DispatchCategory)}
+              >
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {PERIOD_TYPES.map((p) => (
-                    <SelectItem key={p.value} value={p.value}>
-                      {p.label}
+                  {DISPATCH_CATEGORIES.map((c) => (
+                    <SelectItem key={c.value} value={c.value}>
+                      {c.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
 
-            {/* Configuração de Dia da Semana (somente Segunda a Sexta) */}
-            {periodType === "week" && (
-              <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3.5">
+            <div className="space-y-1">
+              <Label htmlFor="sch-name">Nome do Agendamento</Label>
+              <Input
+                id="sch-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Ex: Disparo Diário NPS ou Reativação 120 dias"
+                required
+              />
+            </div>
+
+            {dispatchCategory === "nps" && (
+              <>
                 <div className="space-y-1">
-                  <Label className="text-xs font-semibold text-primary flex items-center gap-1.5">
-                    <Calendar className="size-3.5" /> Dia da Semana para Envio
-                  </Label>
-                  <Select value={weekday} onValueChange={setWeekday}>
-                    <SelectTrigger className="bg-background">
-                      <SelectValue placeholder="Selecione o dia da semana" />
+                  <Label>Período de Vendas SAP a Consultar</Label>
+                  <Select value={periodType} onValueChange={setPeriodType}>
+                    <SelectTrigger>
+                      <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {WEEKDAYS.map((w) => (
-                        <SelectItem key={w.value} value={w.value}>
-                          Toda {w.label} (Dias Úteis)
+                      {PERIOD_TYPES.map((p) => (
+                        <SelectItem key={p.value} value={p.value}>
+                          {p.label}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  <p className="text-[11px] text-muted-foreground pt-1">
-                    Disparos semanais são restritos a dias úteis. Caso a data coincida com um
-                    feriado nacional, o disparo não será realizado.
-                  </p>
                 </div>
-              </div>
+
+                {periodType === "week" && (
+                  <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3.5">
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold text-primary flex items-center gap-1.5">
+                        <Calendar className="size-3.5" /> Dia da Semana para Envio
+                      </Label>
+                      <Select value={weekday} onValueChange={setWeekday}>
+                        <SelectTrigger className="bg-background">
+                          <SelectValue placeholder="Selecione o dia da semana" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {WEEKDAYS.map((w) => (
+                            <SelectItem key={w.value} value={w.value}>
+                              Toda {w.label} (Dias Úteis)
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                )}
+
+                {periodType === "month" && (
+                  <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3.5">
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold text-primary flex items-center gap-1.5">
+                        <Calendar className="size-3.5" /> Dia do Mês para Envio
+                      </Label>
+                      <Select value={monthDay} onValueChange={setMonthDay}>
+                        <SelectTrigger className="bg-background">
+                          <SelectValue placeholder="Selecione o dia do mês" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => (
+                            <SelectItem key={d} value={d}>
+                              Todo dia {d} do mês
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
 
-            {/* Configuração de Dia do Mês (1 a 31) */}
-            {periodType === "month" && (
+            {dispatchCategory === "winback" && (
               <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3.5">
-                <div className="space-y-1">
-                  <Label className="text-xs font-semibold text-primary flex items-center gap-1.5">
-                    <Calendar className="size-3.5" /> Dia do Mês para Envio
-                  </Label>
-                  <Select value={monthDay} onValueChange={setMonthDay}>
-                    <SelectTrigger className="bg-background">
-                      <SelectValue placeholder="Selecione o dia do mês" />
-                    </SelectTrigger>
-                    <SelectContent className="max-h-56">
-                      {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => (
-                        <SelectItem key={d} value={d}>
-                          Todo dia {d} do mês
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-[11px] text-muted-foreground pt-1">
-                    Se o dia selecionado cair em final de semana ou feriado nacional, o sistema
-                    ignora o disparo por conformidade operacional.
-                  </p>
-                </div>
+                <Label
+                  htmlFor="inactive-days"
+                  className="text-xs font-semibold text-primary flex items-center gap-1.5"
+                >
+                  <RotateCcw className="size-3.5" /> Considerar cliente inativo sem compra há (dias)
+                </Label>
+                <Input
+                  id="inactive-days"
+                  type="number"
+                  min={15}
+                  max={730}
+                  value={inactivityDays}
+                  onChange={(e) => setInactivityDays(e.target.value)}
+                  className="bg-background"
+                  required
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Padrão carregado de <strong>Configurações &gt; Geral</strong> (
+                  {defaultInactivityDays} dias). Você pode alterar o padrão global nas Configurações
+                  a qualquer momento.
+                </p>
               </div>
             )}
 
             <div className="space-y-1">
-              <Label>Modelo de Mensagem</Label>
+              <Label>Modelo de Mensagem WhatsApp</Label>
               <Select value={templateId} onValueChange={setTemplateId} required>
                 <SelectTrigger>
-                  <SelectValue placeholder="Selecione um modelo de mensagem" />
+                  <SelectValue placeholder="Selecione um modelo cadastrado" />
                 </SelectTrigger>
                 <SelectContent>
                   {templates.map((t) => (
@@ -206,18 +304,16 @@ export function ScheduleModal({
                   (Horário Comercial: 08:00 às 18:00)
                 </span>
               </Label>
-              <div className="relative">
-                <Input
-                  id="sch-time"
-                  type="time"
-                  min="08:00"
-                  max="18:00"
-                  value={runTime}
-                  onChange={(e) => setRunTime(e.target.value)}
-                  className={`font-mono text-sm ${!isTimeValid ? "border-destructive text-destructive" : ""}`}
-                  required
-                />
-              </div>
+              <Input
+                id="sch-time"
+                type="time"
+                min="08:00"
+                max="18:00"
+                value={runTime}
+                onChange={(e) => setRunTime(e.target.value)}
+                className={`font-mono text-sm ${!isTimeValid ? "border-destructive text-destructive" : ""}`}
+                required
+              />
 
               {!isTimeValid ? (
                 <p className="text-xs text-destructive flex items-center gap-1 mt-1 font-medium">
@@ -226,26 +322,22 @@ export function ScheduleModal({
                 </p>
               ) : (
                 <p className="text-[11px] text-muted-foreground">
-                  O robô iniciará os disparos a partir deste horário no fuso de Belém (UTC-3).
+                  Disparo exclusivo via WhatsApp em dias úteis no fuso de Belém (UTC-3).
                 </p>
               )}
             </div>
 
-            {/* Business Rules Security Banner */}
             <div className="rounded-md border border-emerald-500/20 bg-emerald-500/5 p-3 text-xs text-muted-foreground space-y-1">
               <div className="font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                <ShieldCheck className="size-4" /> Regras Operacionais Aplicadas:
+                <ShieldCheck className="size-4" /> Regras Operacionais Aplicadas (WhatsApp):
               </div>
               <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
                 <li>
-                  Disparos ocorrem <strong>apenas em dias úteis</strong> (Segunda a Sexta).
+                  Canal único: <strong>somente WhatsApp</strong> com validação de Opt-Out no SAP (
+                  <code>U_RecebePesquisa</code>).
                 </li>
                 <li>
-                  <strong>Finais de semana e feriados nacionais</strong> são bloqueados
-                  automaticamente.
-                </li>
-                <li>
-                  Envios restritos ao <strong>horário comercial (08:00 às 18:00)</strong>.
+                  Disparos ocorrem <strong>apenas em dias úteis</strong> (08:00 às 18:00).
                 </li>
               </ul>
             </div>

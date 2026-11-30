@@ -9,26 +9,28 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
+import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated/index'
-import { Route as AuthenticatedVendasRouteImport } from './routes/_authenticated/vendas'
-import { Route as AuthenticatedUsuariosRouteImport } from './routes/_authenticated/usuarios'
-import { Route as AuthenticatedTemplatesRouteImport } from './routes/_authenticated/templates'
-import { Route as AuthenticatedPesquisasRouteImport } from './routes/_authenticated/pesquisas'
-import { Route as AuthenticatedConfiguracoesRouteImport } from './routes/_authenticated/configuracoes'
 import { Route as AuthenticatedAgendamentosRouteImport } from './routes/_authenticated/agendamentos'
-import { Route as ApiPublicZenviaWebhookRouteImport } from './routes/api/public/zenvia/webhook'
-import { Route as ApiPublicNpsResponderRouteImport } from './routes/api/public/nps/responder'
+import { Route as AuthenticatedConfiguracoesRouteImport } from './routes/_authenticated/configuracoes'
+import { Route as AuthenticatedPesquisasRouteImport } from './routes/_authenticated/pesquisas'
+import { Route as AuthenticatedRelacionamentoRouteImport } from './routes/_authenticated/relacionamento'
+import { Route as AuthenticatedTemplatesRouteImport } from './routes/_authenticated/templates'
+import { Route as AuthenticatedUsuariosRouteImport } from './routes/_authenticated/usuarios'
+import { Route as AuthenticatedVendasRouteImport } from './routes/_authenticated/vendas'
+import { Route as ApiPublicCampanhaAcessoRouteImport } from './routes/api/public/campanha/acesso'
 import { Route as ApiPublicCronRunRouteImport } from './routes/api/public/cron/run'
+import { Route as ApiPublicNpsResponderRouteImport } from './routes/api/public/nps/responder'
+import { Route as ApiPublicZenviaWebhookRouteImport } from './routes/api/public/zenvia/webhook'
 
+const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
+  id: '/_authenticated',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthRoute = AuthRouteImport.update({
   id: '/auth',
   path: '/auth',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
-  id: '/_authenticated',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedIndexRoute = AuthenticatedIndexRouteImport.update({
@@ -36,9 +38,32 @@ const AuthenticatedIndexRoute = AuthenticatedIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedVendasRoute = AuthenticatedVendasRouteImport.update({
-  id: '/vendas',
-  path: '/vendas',
+const AuthenticatedAgendamentosRoute =
+  AuthenticatedAgendamentosRouteImport.update({
+    id: '/agendamentos',
+    path: '/agendamentos',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedConfiguracoesRoute =
+  AuthenticatedConfiguracoesRouteImport.update({
+    id: '/configuracoes',
+    path: '/configuracoes',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedPesquisasRoute = AuthenticatedPesquisasRouteImport.update({
+  id: '/pesquisas',
+  path: '/pesquisas',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedRelacionamentoRoute =
+  AuthenticatedRelacionamentoRouteImport.update({
+    id: '/relacionamento',
+    path: '/relacionamento',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedTemplatesRoute = AuthenticatedTemplatesRouteImport.update({
+  id: '/templates',
+  path: '/templates',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedUsuariosRoute = AuthenticatedUsuariosRouteImport.update({
@@ -46,31 +71,19 @@ const AuthenticatedUsuariosRoute = AuthenticatedUsuariosRouteImport.update({
   path: '/usuarios',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedTemplatesRoute = AuthenticatedTemplatesRouteImport.update({
-  id: '/templates',
-  path: '/templates',
+const AuthenticatedVendasRoute = AuthenticatedVendasRouteImport.update({
+  id: '/vendas',
+  path: '/vendas',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedPesquisasRoute = AuthenticatedPesquisasRouteImport.update({
-  id: '/pesquisas',
-  path: '/pesquisas',
-  getParentRoute: () => AuthenticatedRouteRoute,
+const ApiPublicCampanhaAcessoRoute = ApiPublicCampanhaAcessoRouteImport.update({
+  id: '/api/public/campanha/acesso',
+  path: '/api/public/campanha/acesso',
+  getParentRoute: () => rootRouteImport,
 } as any)
-const AuthenticatedConfiguracoesRoute =
-  AuthenticatedConfiguracoesRouteImport.update({
-    id: '/configuracoes',
-    path: '/configuracoes',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedAgendamentosRoute =
-  AuthenticatedAgendamentosRouteImport.update({
-    id: '/agendamentos',
-    path: '/agendamentos',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const ApiPublicZenviaWebhookRoute = ApiPublicZenviaWebhookRouteImport.update({
-  id: '/api/public/zenvia/webhook',
-  path: '/api/public/zenvia/webhook',
+const ApiPublicCronRunRoute = ApiPublicCronRunRouteImport.update({
+  id: '/api/public/cron/run',
+  path: '/api/public/cron/run',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPublicNpsResponderRoute = ApiPublicNpsResponderRouteImport.update({
@@ -78,9 +91,9 @@ const ApiPublicNpsResponderRoute = ApiPublicNpsResponderRouteImport.update({
   path: '/api/public/nps/responder',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiPublicCronRunRoute = ApiPublicCronRunRouteImport.update({
-  id: '/api/public/cron/run',
-  path: '/api/public/cron/run',
+const ApiPublicZenviaWebhookRoute = ApiPublicZenviaWebhookRouteImport.update({
+  id: '/api/public/zenvia/webhook',
+  path: '/api/public/zenvia/webhook',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -90,9 +103,11 @@ export interface FileRoutesByFullPath {
   '/agendamentos': typeof AuthenticatedAgendamentosRoute
   '/configuracoes': typeof AuthenticatedConfiguracoesRoute
   '/pesquisas': typeof AuthenticatedPesquisasRoute
+  '/relacionamento': typeof AuthenticatedRelacionamentoRoute
   '/templates': typeof AuthenticatedTemplatesRoute
   '/usuarios': typeof AuthenticatedUsuariosRoute
   '/vendas': typeof AuthenticatedVendasRoute
+  '/api/public/campanha/acesso': typeof ApiPublicCampanhaAcessoRoute
   '/api/public/cron/run': typeof ApiPublicCronRunRoute
   '/api/public/nps/responder': typeof ApiPublicNpsResponderRoute
   '/api/public/zenvia/webhook': typeof ApiPublicZenviaWebhookRoute
@@ -102,10 +117,12 @@ export interface FileRoutesByTo {
   '/agendamentos': typeof AuthenticatedAgendamentosRoute
   '/configuracoes': typeof AuthenticatedConfiguracoesRoute
   '/pesquisas': typeof AuthenticatedPesquisasRoute
+  '/relacionamento': typeof AuthenticatedRelacionamentoRoute
   '/templates': typeof AuthenticatedTemplatesRoute
   '/usuarios': typeof AuthenticatedUsuariosRoute
   '/vendas': typeof AuthenticatedVendasRoute
   '/': typeof AuthenticatedIndexRoute
+  '/api/public/campanha/acesso': typeof ApiPublicCampanhaAcessoRoute
   '/api/public/cron/run': typeof ApiPublicCronRunRoute
   '/api/public/nps/responder': typeof ApiPublicNpsResponderRoute
   '/api/public/zenvia/webhook': typeof ApiPublicZenviaWebhookRoute
@@ -117,10 +134,12 @@ export interface FileRoutesById {
   '/_authenticated/agendamentos': typeof AuthenticatedAgendamentosRoute
   '/_authenticated/configuracoes': typeof AuthenticatedConfiguracoesRoute
   '/_authenticated/pesquisas': typeof AuthenticatedPesquisasRoute
+  '/_authenticated/relacionamento': typeof AuthenticatedRelacionamentoRoute
   '/_authenticated/templates': typeof AuthenticatedTemplatesRoute
   '/_authenticated/usuarios': typeof AuthenticatedUsuariosRoute
   '/_authenticated/vendas': typeof AuthenticatedVendasRoute
   '/_authenticated/': typeof AuthenticatedIndexRoute
+  '/api/public/campanha/acesso': typeof ApiPublicCampanhaAcessoRoute
   '/api/public/cron/run': typeof ApiPublicCronRunRoute
   '/api/public/nps/responder': typeof ApiPublicNpsResponderRoute
   '/api/public/zenvia/webhook': typeof ApiPublicZenviaWebhookRoute
@@ -133,9 +152,11 @@ export interface FileRouteTypes {
     | '/agendamentos'
     | '/configuracoes'
     | '/pesquisas'
+    | '/relacionamento'
     | '/templates'
     | '/usuarios'
     | '/vendas'
+    | '/api/public/campanha/acesso'
     | '/api/public/cron/run'
     | '/api/public/nps/responder'
     | '/api/public/zenvia/webhook'
@@ -145,10 +166,12 @@ export interface FileRouteTypes {
     | '/agendamentos'
     | '/configuracoes'
     | '/pesquisas'
+    | '/relacionamento'
     | '/templates'
     | '/usuarios'
     | '/vendas'
     | '/'
+    | '/api/public/campanha/acesso'
     | '/api/public/cron/run'
     | '/api/public/nps/responder'
     | '/api/public/zenvia/webhook'
@@ -159,10 +182,12 @@ export interface FileRouteTypes {
     | '/_authenticated/agendamentos'
     | '/_authenticated/configuracoes'
     | '/_authenticated/pesquisas'
+    | '/_authenticated/relacionamento'
     | '/_authenticated/templates'
     | '/_authenticated/usuarios'
     | '/_authenticated/vendas'
     | '/_authenticated/'
+    | '/api/public/campanha/acesso'
     | '/api/public/cron/run'
     | '/api/public/nps/responder'
     | '/api/public/zenvia/webhook'
@@ -171,6 +196,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
+  ApiPublicCampanhaAcessoRoute: typeof ApiPublicCampanhaAcessoRoute
   ApiPublicCronRunRoute: typeof ApiPublicCronRunRoute
   ApiPublicNpsResponderRoute: typeof ApiPublicNpsResponderRoute
   ApiPublicZenviaWebhookRoute: typeof ApiPublicZenviaWebhookRoute
@@ -178,18 +204,18 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/auth': {
-      id: '/auth'
-      path: '/auth'
-      fullPath: '/auth'
-      preLoaderRoute: typeof AuthRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/_authenticated': {
       id: '/_authenticated'
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AuthenticatedRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth': {
+      id: '/auth'
+      path: '/auth'
+      fullPath: '/auth'
+      preLoaderRoute: typeof AuthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/': {
@@ -199,32 +225,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/vendas': {
-      id: '/_authenticated/vendas'
-      path: '/vendas'
-      fullPath: '/vendas'
-      preLoaderRoute: typeof AuthenticatedVendasRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/usuarios': {
-      id: '/_authenticated/usuarios'
-      path: '/usuarios'
-      fullPath: '/usuarios'
-      preLoaderRoute: typeof AuthenticatedUsuariosRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/templates': {
-      id: '/_authenticated/templates'
-      path: '/templates'
-      fullPath: '/templates'
-      preLoaderRoute: typeof AuthenticatedTemplatesRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/pesquisas': {
-      id: '/_authenticated/pesquisas'
-      path: '/pesquisas'
-      fullPath: '/pesquisas'
-      preLoaderRoute: typeof AuthenticatedPesquisasRouteImport
+    '/_authenticated/agendamentos': {
+      id: '/_authenticated/agendamentos'
+      path: '/agendamentos'
+      fullPath: '/agendamentos'
+      preLoaderRoute: typeof AuthenticatedAgendamentosRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/configuracoes': {
@@ -234,25 +239,46 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedConfiguracoesRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/agendamentos': {
-      id: '/_authenticated/agendamentos'
-      path: '/agendamentos'
-      fullPath: '/agendamentos'
-      preLoaderRoute: typeof AuthenticatedAgendamentosRouteImport
+    '/_authenticated/pesquisas': {
+      id: '/_authenticated/pesquisas'
+      path: '/pesquisas'
+      fullPath: '/pesquisas'
+      preLoaderRoute: typeof AuthenticatedPesquisasRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/api/public/zenvia/webhook': {
-      id: '/api/public/zenvia/webhook'
-      path: '/api/public/zenvia/webhook'
-      fullPath: '/api/public/zenvia/webhook'
-      preLoaderRoute: typeof ApiPublicZenviaWebhookRouteImport
-      parentRoute: typeof rootRouteImport
+    '/_authenticated/relacionamento': {
+      id: '/_authenticated/relacionamento'
+      path: '/relacionamento'
+      fullPath: '/relacionamento'
+      preLoaderRoute: typeof AuthenticatedRelacionamentoRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/api/public/nps/responder': {
-      id: '/api/public/nps/responder'
-      path: '/api/public/nps/responder'
-      fullPath: '/api/public/nps/responder'
-      preLoaderRoute: typeof ApiPublicNpsResponderRouteImport
+    '/_authenticated/templates': {
+      id: '/_authenticated/templates'
+      path: '/templates'
+      fullPath: '/templates'
+      preLoaderRoute: typeof AuthenticatedTemplatesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/usuarios': {
+      id: '/_authenticated/usuarios'
+      path: '/usuarios'
+      fullPath: '/usuarios'
+      preLoaderRoute: typeof AuthenticatedUsuariosRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/vendas': {
+      id: '/_authenticated/vendas'
+      path: '/vendas'
+      fullPath: '/vendas'
+      preLoaderRoute: typeof AuthenticatedVendasRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/api/public/campanha/acesso': {
+      id: '/api/public/campanha/acesso'
+      path: '/api/public/campanha/acesso'
+      fullPath: '/api/public/campanha/acesso'
+      preLoaderRoute: typeof ApiPublicCampanhaAcessoRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/cron/run': {
@@ -262,6 +288,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicCronRunRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/nps/responder': {
+      id: '/api/public/nps/responder'
+      path: '/api/public/nps/responder'
+      fullPath: '/api/public/nps/responder'
+      preLoaderRoute: typeof ApiPublicNpsResponderRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/zenvia/webhook': {
+      id: '/api/public/zenvia/webhook'
+      path: '/api/public/zenvia/webhook'
+      fullPath: '/api/public/zenvia/webhook'
+      preLoaderRoute: typeof ApiPublicZenviaWebhookRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -269,6 +309,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAgendamentosRoute: typeof AuthenticatedAgendamentosRoute
   AuthenticatedConfiguracoesRoute: typeof AuthenticatedConfiguracoesRoute
   AuthenticatedPesquisasRoute: typeof AuthenticatedPesquisasRoute
+  AuthenticatedRelacionamentoRoute: typeof AuthenticatedRelacionamentoRoute
   AuthenticatedTemplatesRoute: typeof AuthenticatedTemplatesRoute
   AuthenticatedUsuariosRoute: typeof AuthenticatedUsuariosRoute
   AuthenticatedVendasRoute: typeof AuthenticatedVendasRoute
@@ -279,6 +320,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAgendamentosRoute: AuthenticatedAgendamentosRoute,
   AuthenticatedConfiguracoesRoute: AuthenticatedConfiguracoesRoute,
   AuthenticatedPesquisasRoute: AuthenticatedPesquisasRoute,
+  AuthenticatedRelacionamentoRoute: AuthenticatedRelacionamentoRoute,
   AuthenticatedTemplatesRoute: AuthenticatedTemplatesRoute,
   AuthenticatedUsuariosRoute: AuthenticatedUsuariosRoute,
   AuthenticatedVendasRoute: AuthenticatedVendasRoute,
@@ -291,6 +333,7 @@ const AuthenticatedRouteRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
+  ApiPublicCampanhaAcessoRoute: ApiPublicCampanhaAcessoRoute,
   ApiPublicCronRunRoute: ApiPublicCronRunRoute,
   ApiPublicNpsResponderRoute: ApiPublicNpsResponderRoute,
   ApiPublicZenviaWebhookRoute: ApiPublicZenviaWebhookRoute,

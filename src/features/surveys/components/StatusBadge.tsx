@@ -11,6 +11,10 @@ export function StatusBadge({ status }: StatusBadgeProps) {
       label: "Enviada",
       cls: "bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20 font-medium",
     },
+    sent_email: {
+      label: "Enviada (E-mail)",
+      cls: "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/20 font-medium whitespace-nowrap",
+    },
     answered: {
       label: "Respondida",
       cls: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20 font-semibold",

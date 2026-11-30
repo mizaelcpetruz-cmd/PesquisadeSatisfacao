@@ -46,7 +46,7 @@ export function LoginForm() {
           </div>
           <div className="space-y-1">
             <CardTitle className="text-2xl font-bold tracking-tight">
-              Pesquisa de Satisfação Petruz
+              Petruz Conecta
             </CardTitle>
             <CardDescription className="text-sm text-muted-foreground">
               Entre com suas credenciais para acessar o painel

@@ -1,0 +1,24 @@
+# Ignore local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Ignore dependencies and build artifacts
+node_modules
+dist
+.output
+.vinxi
+.tanstack
+
+# Ignore version control and IDE/agent files
+.git
+.gitignore
+.gemini
+.vscode
+.idea
+
+# Ignore logs and temporary files
+*.log
+npm-debug.log*
+supabase/.temp
+

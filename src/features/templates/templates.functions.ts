@@ -28,7 +28,13 @@ function mapToDatabaseType(
 ): "pesquisa" | "resposta_boa" | "resposta_media" | "resposta_ruim" {
   const cat = getNormalizedCategory(rawType, name);
 
-  if (cat === "inicial") {
+  if (
+    cat === "inicial" ||
+    cat === "reativacao" ||
+    cat === "aniversario_cliente" ||
+    cat === "aniversario_empresa" ||
+    cat === "pontual"
+  ) {
     return "pesquisa";
   }
 
@@ -157,7 +163,8 @@ export const deleteMessageTemplate = createServerFn({ method: "POST" })
 
 export const listZenviaTemplates = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async () => {
+  .handler(async ({ context }) => {
+    await assertRoles(context, ["admin", "operador"]);
     const { getZenviaConfig } = await import("@/core/config/zenvia.config");
     const zenvia = getZenviaConfig();
     if (!zenvia.token) return [];

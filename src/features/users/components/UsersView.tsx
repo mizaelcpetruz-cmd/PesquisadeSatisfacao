@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
-import { createUser, updateUserRole, resetUserPassword } from "../users.functions";
+import { createUser, updateUserRole, resetUserPassword, updateUserStatus } from "../users.functions";
 import { UserCreateModal } from "./UserCreateModal";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,7 +31,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { Plus, Key, Shield, User, Loader2, RotateCcw, Eye, EyeOff } from "lucide-react";
+import { Plus, Key, Shield, User, Loader2, RotateCcw, Eye, EyeOff, CheckCircle2 } from "lucide-react";
 import { formatLocalizedDate } from "@/core/utils/date.utils";
 import type { UserItem } from "../types";
 
@@ -48,6 +48,7 @@ export function UsersView() {
   const createUserFn = useServerFn(createUser);
   const updateRoleFn = useServerFn(updateUserRole);
   const resetPwdFn = useServerFn(resetUserPassword);
+  const updateStatusFn = useServerFn(updateUserStatus);
 
   // 1. Query Users directly via Supabase Client (Parallel and cached)
   const {
@@ -83,7 +84,7 @@ export function UsersView() {
           id: p.id as string,
           email: p.email as string | null,
           fullName: p.full_name as string | null,
-          status: "approved" as const,
+          status: (p.status as "approved" | "pending" | "disabled") || "pending",
           createdAt: p.created_at as string,
           role: rs.includes("admin") ? ("supervisor" as const) : ("operador" as const),
         };
@@ -128,11 +129,32 @@ export function UsersView() {
     },
   });
 
-  // 4. Reset Password Mutation
+  // 4. Update Status Mutation (Item 10)
+  const updateStatusMutation = useMutation({
+    mutationFn: async ({
+      userId,
+      status,
+    }: {
+      userId: string;
+      status: "approved" | "pending" | "disabled";
+    }) => {
+      return updateStatusFn({ data: { userId, status } });
+    },
+    onSuccess: () => {
+      toast.success("Status do usuário atualizado.");
+      qc.invalidateQueries({ queryKey: ["users-list"] });
+    },
+    onError: (err: unknown) => {
+      const msg = err instanceof Error ? err.message : "Erro ao alterar status.";
+      toast.error(msg);
+    },
+  });
+
+  // 5. Reset Password Mutation
   const resetPasswordMutation = useMutation({
     mutationFn: async () => {
-      if (!selectedUserForReset || resetPasswordVal.length < 6) {
-        throw new Error("A senha deve ter no mínimo 6 caracteres.");
+      if (!selectedUserForReset || resetPasswordVal.length < 8) {
+        throw new Error("A senha deve ter no mínimo 8 caracteres.");
       }
       return resetPwdFn({
         data: {
@@ -165,8 +187,7 @@ export function UsersView() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Gerenciamento de Usuários</h1>
           <p className="text-sm text-muted-foreground">
-            Controle de acesso baseado em papéis (RBAC): cadastre operadores e defina permissões de
-            supervisão.
+            Controle de acesso baseado em papéis (RBAC): cadastre operadores e gerencie aprovações de conta.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -175,33 +196,34 @@ export function UsersView() {
             size="sm"
             onClick={() => refetch()}
             disabled={isFetching}
-            className="h-9 gap-1.5"
+            className="gap-2"
           >
             <RotateCcw className={`size-4 ${isFetching ? "animate-spin" : ""}`} />
             Atualizar
           </Button>
-          <Button
-            onClick={() => setCreateModalOpen(true)}
-            className="h-9 gap-1.5 font-medium shadow-sm"
-          >
+          <Button onClick={() => setCreateModalOpen(true)} className="gap-2">
             <Plus className="size-4" />
             Novo Usuário
           </Button>
         </div>
       </div>
 
-      {isLoading ? (
-        <div className="flex flex-col items-center justify-center min-h-[300px] gap-3">
-          <Loader2 className="size-8 animate-spin text-primary" />
-          <p className="text-sm text-muted-foreground">Carregando lista de usuários...</p>
-        </div>
-      ) : (
-        <div className="rounded-md border border-border overflow-hidden bg-card shadow-sm">
+      <div className="rounded-lg border bg-card shadow-sm overflow-hidden">
+        {isLoading ? (
+          <div className="flex items-center justify-center p-12">
+            <Loader2 className="size-8 animate-spin text-primary" />
+          </div>
+        ) : users.length === 0 ? (
+          <div className="p-8 text-center text-muted-foreground">
+            Nenhum usuário cadastrado no sistema.
+          </div>
+        ) : (
           <Table>
             <TableHeader className="bg-muted/50">
               <TableRow>
                 <TableHead>Nome</TableHead>
                 <TableHead>E-mail</TableHead>
+                <TableHead>Status da Conta</TableHead>
                 <TableHead>Perfil de Acesso</TableHead>
                 <TableHead>Cadastrado Em</TableHead>
                 <TableHead className="text-right">Ações</TableHead>
@@ -219,6 +241,55 @@ export function UsersView() {
                     </div>
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">{u.email}</TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-2">
+                      {u.status === "approved" ? (
+                        <Badge variant="outline" className="bg-emerald-500/10 text-emerald-500 border-emerald-500/20 text-xs font-semibold">
+                          Aprovado
+                        </Badge>
+                      ) : u.status === "pending" ? (
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="outline" className="bg-amber-500/10 text-amber-500 border-amber-500/20 text-xs font-semibold">
+                            Pendente
+                          </Badge>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-1.5 text-xs text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                            onClick={() =>
+                              updateStatusMutation.mutate({ userId: u.id, status: "approved" })
+                            }
+                          >
+                            <CheckCircle2 className="size-3.5 mr-1" />
+                            Aprovar
+                          </Button>
+                        </div>
+                      ) : (
+                        <Badge variant="outline" className="bg-rose-500/10 text-rose-500 border-rose-500/20 text-xs font-semibold">
+                          Desativado
+                        </Badge>
+                      )}
+
+                      <Select
+                        value={u.status}
+                        onValueChange={(val) =>
+                          updateStatusMutation.mutate({
+                            userId: u.id,
+                            status: val as "approved" | "pending" | "disabled",
+                          })
+                        }
+                      >
+                        <SelectTrigger className="w-[85px] h-7 text-[11px] text-muted-foreground">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="approved">Ativo</SelectItem>
+                          <SelectItem value="pending">Pendente</SelectItem>
+                          <SelectItem value="disabled">Inativo</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </TableCell>
                   <TableCell>
                     <Select
                       value={u.role}
@@ -258,73 +329,67 @@ export function UsersView() {
                       className="h-8 gap-1 text-xs"
                       onClick={() => handleOpenReset(u)}
                     >
-                      <Key className="size-3.5" />
-                      Redefinir Senha
+                      <Key className="size-3.5 text-muted-foreground" />
+                      Resetar Senha
                     </Button>
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
-        </div>
-      )}
+        )}
+      </div>
 
-      {/* User Create Modal */}
       <UserCreateModal
         open={createModalOpen}
         onOpenChange={setCreateModalOpen}
-        onSave={async (data) => {
-          await createMutation.mutateAsync(data);
+        onSave={async (d) => {
+          await createMutation.mutateAsync(d);
         }}
         isSaving={createMutation.isPending}
       />
 
-      {/* Reset Password Dialog */}
+      {/* Password Reset Dialog */}
       <Dialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Redefinir Senha de {selectedUserForReset?.fullName}</DialogTitle>
+            <DialogTitle>Redefinir Senha do Usuário</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div className="space-y-1">
-              <Label htmlFor="reset-new-pwd">Nova Senha Provisória</Label>
+          <div className="space-y-4 py-2">
+            <p className="text-sm text-muted-foreground">
+              Digite a nova senha temporária para{" "}
+              <strong>{selectedUserForReset?.fullName || selectedUserForReset?.email}</strong>. O
+              usuário será forçado a alterá-la no próximo login.
+            </p>
+            <div className="space-y-2">
+              <Label htmlFor="new-temp-password">Nova Senha (mínimo 8 caracteres)</Label>
               <div className="relative">
                 <Input
-                  id="reset-new-pwd"
+                  id="new-temp-password"
                   type={showResetPassword ? "text" : "password"}
-                  placeholder="Mínimo 6 caracteres"
                   value={resetPasswordVal}
                   onChange={(e) => setResetPasswordVal(e.target.value)}
-                  autoComplete="new-password"
-                  className="pr-10"
+                  placeholder="Mínimo 8 caracteres"
                 />
                 <button
                   type="button"
-                  tabIndex={-1}
                   onClick={() => setShowResetPassword(!showResetPassword)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none"
-                  title={showResetPassword ? "Ocultar senha" : "Ver senha"}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                 >
                   {showResetPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                 </button>
               </div>
-              <p className="text-xs text-muted-foreground">
-                O usuário será obrigado a trocar esta senha no próximo login.
-              </p>
             </div>
           </div>
-          <DialogFooter className="gap-2">
+          <DialogFooter>
             <Button variant="outline" onClick={() => setResetDialogOpen(false)}>
               Cancelar
             </Button>
             <Button
               onClick={() => resetPasswordMutation.mutate()}
-              disabled={resetPasswordVal.length < 6 || resetPasswordMutation.isPending}
+              disabled={resetPasswordVal.length < 8 || resetPasswordMutation.isPending}
             >
-              {resetPasswordMutation.isPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : null}
-              Redefinir Senha
+              {resetPasswordMutation.isPending ? "Salvando..." : "Redefinir Senha"}
             </Button>
           </DialogFooter>
         </DialogContent>

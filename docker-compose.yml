@@ -10,3 +10,6 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=4046
+      - TRUST_PROXY=true
+      - TRUSTED_PROXY_HEADER=x-forwarded-for
+      - ZENVIA_WEBHOOK_REQUIRE_SIGNATURE=true

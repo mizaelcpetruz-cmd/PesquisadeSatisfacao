@@ -37,18 +37,30 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
   });
 }
 
+import { withSecurityHeaders, withHtmlNonceAndSecurityHeaders } from "./core/security/http-safety";
+import { getServerEnv } from "./core/config/env.server";
+
+if (process.env.NODE_ENV === "production") {
+  // Fail-fast at server startup if any required secret or APP_URL is missing or low-entropy
+  getServerEnv();
+}
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(response);
+      const normalized = await normalizeCatastrophicSsrResponse(response);
+      return await withHtmlNonceAndSecurityHeaders(normalized);
     } catch (error) {
       console.error(error);
-      return new Response(renderErrorPage(), {
-        status: 500,
-        headers: { "content-type": "text/html; charset=utf-8" },
-      });
+      return withSecurityHeaders(
+        new Response(renderErrorPage(), {
+          status: 500,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+        { allowScripts: false },
+      );
     }
   },
 };
@@ -58,15 +70,15 @@ if (process.env.NODE_ENV === "development") {
   console.log("[Scheduler] Initializing local development background runner...");
   setInterval(async () => {
     try {
+      const key = process.env.CRON_SECRET;
+      if (!key) return;
       const port = process.env.PORT || 8080;
       const url = `http://localhost:${port}/api/public/cron/run`;
-      const key = process.env.SUPABASE_PUBLISHABLE_KEY;
-      if (!key) return; // not initialized yet
 
       const res = await fetch(url, {
         method: "POST",
         headers: {
-          apikey: key,
+          "x-cron-key": key,
           "Content-Type": "application/json",
         },
       });

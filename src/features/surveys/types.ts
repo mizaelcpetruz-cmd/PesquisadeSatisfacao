@@ -21,4 +21,51 @@ export interface SurveyRecord {
   sent_at: string | null;
   answered_at: string | null;
   retry_count?: number;
+  rendered_message?: string | null;
+  message_templates?: {
+    id: string;
+    name: string;
+    type?: string | null;
+  } | null;
+}
+
+export type SurveyDispatchCategory = "nps" | "winback" | "birthday" | "campaigns";
+
+export function getSurveyDispatchCategory(s: SurveyRecord): SurveyDispatchCategory {
+  const tplName = (s.message_templates?.name || "").toLowerCase();
+  const tplType = (s.message_templates?.type || "").toLowerCase();
+  const combined = `${tplName} ${(s.rendered_message || "").toLowerCase()}`;
+
+  if (
+    tplType.includes("reativacao") ||
+    combined.includes("[reativa") ||
+    combined.includes("sentimos sua falta") ||
+    combined.includes("dias sem compra")
+  ) {
+    return "winback";
+  }
+  if (
+    tplType.includes("aniversario") ||
+    combined.includes("[anivers") ||
+    combined.includes("feliz aniversário") ||
+    combined.includes("feliz aniversario") ||
+    combined.includes("aniversário da")
+  ) {
+    return "birthday";
+  }
+  if (
+    tplType.includes("pontual") ||
+    combined.includes("[pontual]") ||
+    combined.includes("[campanha]")
+  ) {
+    return "campaigns";
+  }
+  return "nps";
+}
+
+export function getSurveyDispatchCategoryLabel(cat: SurveyDispatchCategory): string {
+  if (cat === "winback") return "🔄 Dias sem Comprar";
+  if (cat === "birthday") return "🎂 Aniversário";
+  if (cat === "campaigns") return "💬 Outras Campanhas";
+  return "📊 Pesquisa NPS";
 }

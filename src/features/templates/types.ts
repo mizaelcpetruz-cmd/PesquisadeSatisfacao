@@ -1,4 +1,24 @@
-export type TemplateCategory = "inicial" | "intervalo" | "sair";
+export type TemplateCategory =
+  | "inicial"
+  | "intervalo"
+  | "sair"
+  | "reativacao"
+  | "aniversario_cliente"
+  | "aniversario_empresa"
+  | "pontual";
+
+export function isRelationshipCategory(cat: TemplateCategory): boolean {
+  return (
+    cat === "reativacao" ||
+    cat === "aniversario_cliente" ||
+    cat === "aniversario_empresa" ||
+    cat === "pontual"
+  );
+}
+
+export function isOutboundTriggerCategory(cat: TemplateCategory): boolean {
+  return cat === "inicial" || isRelationshipCategory(cat);
+}
 
 export interface MessageTemplateItem {
   id: string;
@@ -41,15 +61,42 @@ export function getBaseType(type?: string | null): string {
 }
 
 /**
- * Normalizes any template type string to one of the 3 standard categories:
- * "inicial", "intervalo", "sair".
+ * Normalizes any template type string to one of the standard categories:
+ * NPS: "inicial", "intervalo", "sair"
+ * Relacionamento (WhatsApp): "reativacao", "aniversario_cliente", "aniversario_empresa", "pontual"
  */
 export function getNormalizedCategory(
   type?: string | null,
   name?: string | null,
 ): TemplateCategory {
+  const base = getBaseType(type).toLowerCase();
+
+  if (base === "reativacao" || base === "winback") return "reativacao";
+  if (base === "aniversario_cliente" || base === "customer_birthday") return "aniversario_cliente";
+  if (base === "aniversario_empresa" || base === "company_anniversary")
+    return "aniversario_empresa";
+  if (base === "pontual" || base === "one_off") return "pontual";
+
   if (name) {
     const cleanName = name.toLowerCase();
+    if (cleanName.includes("[reativação]") || cleanName.includes("[reativacao]")) {
+      return "reativacao";
+    }
+    if (
+      cleanName.includes("[aniversário cliente]") ||
+      cleanName.includes("[aniversario cliente]")
+    ) {
+      return "aniversario_cliente";
+    }
+    if (
+      cleanName.includes("[aniversário empresa]") ||
+      cleanName.includes("[aniversario empresa]")
+    ) {
+      return "aniversario_empresa";
+    }
+    if (cleanName.includes("[pontual]") || cleanName.includes("[relacionamento]")) {
+      return "pontual";
+    }
     if (
       cleanName.includes("sair") ||
       cleanName.includes("descadastro") ||
@@ -60,8 +107,6 @@ export function getNormalizedCategory(
       return "sair";
     }
   }
-
-  const base = getBaseType(type).toLowerCase();
 
   if (base === "sair" || base === "opt_out" || base === "resposta_sair") {
     return "sair";

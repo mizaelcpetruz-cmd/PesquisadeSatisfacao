@@ -26,6 +26,7 @@ import {
   getNormalizedCategory,
   getTemplateScoreRange,
   isTemplateActive,
+  isOutboundTriggerCategory,
   findScoreOverlap,
   type MessageTemplateItem,
   type TemplateCategory,
@@ -38,6 +39,24 @@ Responda apenas com o número de 0 a 10. Obrigado! 🙏
 const DEFAULT_INTERVALO_BODY = `Agradecemos muito pela sua resposta e avaliação! Trabalhamos constantemente para oferecer a melhor experiência. 👍`;
 
 const DEFAULT_SAIR_BODY = `Você foi descadastrado com sucesso das nossas pesquisas de satisfação. Agradecemos sua atenção e parceria! 🙏 Caso deseje reativar no futuro, entre em contato conosco.`;
+
+const DEFAULT_REATIVACAO_BODY = `Olá {{nome}}! Sentimos sua falta aqui na Petruz. Podemos ajudar com o próximo pedido da {{cliente}}? Conte com a nossa equipe!`;
+
+const DEFAULT_ANIVERSARIO_CLIENTE_BODY = `Olá {{nome}}! A equipe Petruz deseja a você um feliz aniversário e um novo ciclo cheio de saúde, sucesso e realizações! 🎂
+Confira nossa homenagem especial para você: {{link_interacao}}`;
+
+const DEFAULT_ANIVERSARIO_EMPRESA_BODY = `Olá {{nome}}! Parabéns por mais um aniversário da {{cliente}}! É uma honra para a Petruz fazer parte dessa trajetória de sucesso. 🎉
+Acesse nossa mensagem especial: {{link_interacao}}`;
+
+const DEFAULT_PONTUAL_BODY = `Olá {{nome}}! Temos uma novidade especial da Petruz para compartilhar com você e com a {{cliente}}.
+Confira no link: {{link_interacao}}`;
+
+const CATEGORY_PREFIX_MAP: Partial<Record<TemplateCategory, string>> = {
+  reativacao: "[REATIVAÇÃO]",
+  aniversario_cliente: "[ANIVERSÁRIO CLIENTE]",
+  aniversario_empresa: "[ANIVERSÁRIO EMPRESA]",
+  pontual: "[PONTUAL]",
+};
 
 interface TemplateModalProps {
   open: boolean;
@@ -122,13 +141,25 @@ export function TemplateModal({
     if (!editingTemplate) {
       if (newCat === "inicial") {
         setBody(DEFAULT_INICIAL_BODY);
-        if (!name || name.startsWith("Resposta")) setName("Pesquisa NPS Inicial");
+        setName("Pesquisa NPS Inicial");
       } else if (newCat === "intervalo") {
         setBody(DEFAULT_INTERVALO_BODY);
         setName(`Resposta para Notas de ${minScore} a ${maxScore}`);
       } else if (newCat === "sair") {
         setBody(DEFAULT_SAIR_BODY);
         setName("Mensagem de Descadastro (SAIR)");
+      } else if (newCat === "reativacao") {
+        setBody(DEFAULT_REATIVACAO_BODY);
+        setName("[REATIVAÇÃO] Clientes sem Compra Recente");
+      } else if (newCat === "aniversario_cliente") {
+        setBody(DEFAULT_ANIVERSARIO_CLIENTE_BODY);
+        setName("[ANIVERSÁRIO CLIENTE] Felicitação ao Contato");
+      } else if (newCat === "aniversario_empresa") {
+        setBody(DEFAULT_ANIVERSARIO_EMPRESA_BODY);
+        setName("[ANIVERSÁRIO EMPRESA] Parabéns ao Parceiro");
+      } else if (newCat === "pontual") {
+        setBody(DEFAULT_PONTUAL_BODY);
+        setName("[PONTUAL] Comunicado WhatsApp");
       }
     }
   };
@@ -153,6 +184,16 @@ export function TemplateModal({
       if (!hasRange) {
         finalName = `[${minScore}-${maxScore}] ${finalName}`;
       }
+    } else if (CATEGORY_PREFIX_MAP[category]) {
+      const prefix = CATEGORY_PREFIX_MAP[category]!;
+      const cleanUpper = finalName.toUpperCase();
+      if (
+        !cleanUpper.includes("[REATIVA") &&
+        !cleanUpper.includes("[ANIVERS") &&
+        !cleanUpper.includes("[PONTUAL]")
+      ) {
+        finalName = `${prefix} ${finalName}`;
+      }
     }
 
     await onSave({
@@ -164,7 +205,9 @@ export function TemplateModal({
       maxScore: category === "intervalo" ? Number(maxScore) : null,
       isDefault,
       active,
-      zenviaTemplateId: category === "inicial" ? zenviaTemplateId.trim() || null : null,
+      zenviaTemplateId: isOutboundTriggerCategory(category)
+        ? zenviaTemplateId.trim() || null
+        : null,
     });
   };
 
@@ -190,9 +233,9 @@ export function TemplateModal({
               />
             </div>
 
-            {/* 3 Tipos: Inicial, Intervalo, Sair */}
+            {/* Finalidade Unificada: NPS e Relacionamento (Somente WhatsApp) */}
             <div className="space-y-1">
-              <Label>Finalidade do Modelo</Label>
+              <Label>Finalidade do Disparo (WhatsApp)</Label>
               <Select
                 value={category}
                 onValueChange={(val) => handleCategoryChange(val as TemplateCategory)}
@@ -201,11 +244,27 @@ export function TemplateModal({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="inicial">📩 Inicial (Pergunta de Pesquisa)</SelectItem>
-                  <SelectItem value="intervalo">
-                    🎯 Intervalo (Resposta por Faixa de Notas)
+                  <SelectItem value="inicial">
+                    📩 NPS · Pergunta Inicial de Pesquisa (Pós-Venda)
                   </SelectItem>
-                  <SelectItem value="sair">🚪 Sair (Mensagem de Descadastro / Opt-Out)</SelectItem>
+                  <SelectItem value="intervalo">
+                    🎯 NPS · Resposta Automática por Faixa de Notas
+                  </SelectItem>
+                  <SelectItem value="reativacao">
+                    🔄 Relacionamento · Reativação de Clientes Inativos
+                  </SelectItem>
+                  <SelectItem value="aniversario_cliente">
+                    🎂 Relacionamento · Aniversário do Cliente (Contato SAP)
+                  </SelectItem>
+                  <SelectItem value="aniversario_empresa">
+                    🎉 Relacionamento · Aniversário da Empresa Parceira
+                  </SelectItem>
+                  <SelectItem value="pontual">
+                    💬 Relacionamento · Mensagem Pontual / Campanha
+                  </SelectItem>
+                  <SelectItem value="sair">
+                    🚪 Geral · Confirmação de Descadastro (SAIR / Opt-Out)
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -285,7 +344,7 @@ export function TemplateModal({
               </div>
             )}
 
-            {category === "inicial" && (
+            {isOutboundTriggerCategory(category) && (
               <div className="space-y-2 rounded-lg border border-border/60 bg-muted/30 p-3">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
@@ -342,10 +401,27 @@ export function TemplateModal({
                 required
                 className="font-mono text-xs leading-relaxed"
               />
-              <div className="text-[11px] text-muted-foreground space-y-1 bg-muted/40 p-2.5 rounded border border-border/50">
-                <p className="font-semibold text-foreground">
-                  Variáveis disponíveis para interpolação:
-                </p>
+              <div className="text-[11px] text-muted-foreground space-y-2 bg-muted/40 p-2.5 rounded border border-border/50">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-semibold text-foreground">
+                    Variáveis disponíveis para interpolação:
+                  </p>
+                  {isOutboundTriggerCategory(category) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-6 px-2 text-[11px] border-primary/40 text-primary hover:bg-primary/10"
+                      onClick={() => {
+                        if (!body.includes("{{link_interacao}}")) {
+                          setBody((prev) => `${prev.trim()}\n{{link_interacao}}`);
+                        }
+                      }}
+                    >
+                      + Inserir Link Rastreável ({"{{link_interacao}}"})
+                    </Button>
+                  )}
+                </div>
                 <div className="flex flex-wrap gap-1.5 pt-0.5">
                   <code className="bg-background px-1.5 py-0.5 rounded border">{"{{nome}}"}</code>
                   <code className="bg-background px-1.5 py-0.5 rounded border">
@@ -355,7 +431,18 @@ export function TemplateModal({
                     {"{{numero_nf}}"}
                   </code>
                   <code className="bg-background px-1.5 py-0.5 rounded border">{"{{data}}"}</code>
+                  <code className="bg-primary/10 text-primary border-primary/30 px-1.5 py-0.5 rounded border font-semibold">
+                    {"{{link_interacao}}"}
+                  </code>
                 </div>
+                {isOutboundTriggerCategory(category) && (
+                  <p className="text-[10px] text-muted-foreground pt-0.5">
+                    💡 Use <strong>{"{{link_interacao}}"}</strong> em mensagens de Aniversário ou
+                    Outras Campanhas para gerar um link único por cliente: cada clique contabiliza o
+                    acesso e alimenta automaticamente o contador de interações e efetividade no
+                    Painel Geral.
+                  </p>
+                )}
               </div>
             </div>
 

@@ -37,7 +37,12 @@ import {
   resolveDateRange,
   type Granularity,
 } from "@/core/utils/date.utils";
-import type { SurveyRecord } from "../types";
+import {
+  getSurveyDispatchCategory,
+  getSurveyDispatchCategoryLabel,
+  type SurveyDispatchCategory,
+  type SurveyRecord,
+} from "../types";
 
 export function SurveysView() {
   const [hasFiltered, setHasFiltered] = useState(false);
@@ -52,20 +57,25 @@ export function SurveysView() {
   const [from, setFrom] = useState(() => getBrazilDateString());
   const [to, setTo] = useState(() => getBrazilDateString());
 
-  // Search and Branch Filter State
+  // Search, Branch and Category Filter State
   const [draftSearch, setDraftSearch] = useState("");
   const [draftBplFilter, setDraftBplFilter] = useState("all");
+  const [draftCategoryFilter, setDraftCategoryFilter] = useState<"all" | SurveyDispatchCategory>(
+    "all",
+  );
 
   const [appliedFilters, setAppliedFilters] = useState<{
     granularity: Granularity | "all";
     range: { from: string; to: string } | null;
     search: string;
     bplFilter: string;
+    categoryFilter: "all" | SurveyDispatchCategory;
   }>({
     granularity: "day",
     range: null,
     search: "",
     bplFilter: "all",
+    categoryFilter: "all",
   });
 
   const [resendingId, setResendingId] = useState<string | null>(null);
@@ -157,7 +167,7 @@ export function SurveysView() {
 
       const { data, error } = await supabase
         .from("surveys")
-        .select("*")
+        .select("*, message_templates(id, name, type)")
         .eq("environment", currentEnv)
         .order("created_at", { ascending: false });
 
@@ -194,6 +204,7 @@ export function SurveysView() {
       range: computedRange,
       search: draftSearch.trim(),
       bplFilter: draftBplFilter,
+      categoryFilter: draftCategoryFilter,
     });
     setHasFiltered(true);
   };
@@ -203,19 +214,28 @@ export function SurveysView() {
     setDay(getBrazilDateString());
     setDraftSearch("");
     setDraftBplFilter("all");
+    setDraftCategoryFilter("all");
     setAppliedFilters({
       granularity: "day",
       range: null,
       search: "",
       bplFilter: "all",
+      categoryFilter: "all",
     });
     setStatusTab("all");
     setHasFiltered(false);
   };
 
-  // 3. Filter in memory based on applied date range, search query, branch and status tab
+  // 3. Filter in memory based on applied date range, category, search query, branch and status tab
   const dateAndSearchFiltered = surveys.filter((s) => {
     if (!hasFiltered) return false;
+
+    // Dispatch Category filter (NPS, Dias sem Comprar, Aniversário, Outras Campanhas)
+    if (appliedFilters.categoryFilter !== "all") {
+      if (getSurveyDispatchCategory(s) !== appliedFilters.categoryFilter) {
+        return false;
+      }
+    }
 
     // Date range filter: matches either invoice_date (DocDate) OR created_at
     if (appliedFilters.range) {
@@ -254,18 +274,24 @@ export function SurveysView() {
     return true;
   });
 
+  const isScoredAnswer = (s: SurveyRecord) => s.status === "answered" && s.score != null;
+  const isSentStatus = (s: SurveyRecord) =>
+    s.status === "sent" ||
+    s.status === "sent_email" ||
+    (s.status === "answered" && s.score == null);
+
   // Filter further by Status Tab
   const tabFiltered = dateAndSearchFiltered.filter((s) => {
     if (statusTab === "pending" && s.status !== "pending") return false;
-    if (statusTab === "sent" && s.status !== "sent") return false;
-    if (statusTab === "answered" && s.status !== "answered") return false;
+    if (statusTab === "sent" && !isSentStatus(s)) return false;
+    if (statusTab === "answered" && !isScoredAnswer(s)) return false;
     if (statusTab === "failed" && s.status !== "failed") return false;
     return true;
   });
 
   const countAll = dateAndSearchFiltered.length;
-  const countAnswered = dateAndSearchFiltered.filter((s) => s.status === "answered").length;
-  const countSent = dateAndSearchFiltered.filter((s) => s.status === "sent").length;
+  const countAnswered = dateAndSearchFiltered.filter(isScoredAnswer).length;
+  const countSent = dateAndSearchFiltered.filter(isSentStatus).length;
   const countPending = dateAndSearchFiltered.filter((s) => s.status === "pending").length;
   const countFailed = dateAndSearchFiltered.filter((s) => s.status === "failed").length;
 
@@ -277,6 +303,7 @@ export function SurveysView() {
 
     const headers = [
       "Data e Horário",
+      "Tipo de Disparo",
       "NF",
       "Filial",
       "Cod Cliente",
@@ -291,6 +318,7 @@ export function SurveysView() {
 
     const rows = tabFiltered.map((s) => [
       new Date(s.created_at).toLocaleString("pt-BR", { timeZone: "America/Belem" }),
+      `"${getSurveyDispatchCategoryLabel(getSurveyDispatchCategory(s))}"`,
       s.sap_doc_num ?? "",
       s.bpl_id ?? 1,
       s.card_code ?? "",
@@ -335,10 +363,10 @@ export function SurveysView() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Histórico de Pesquisas</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Pesquisas Realizadas</h1>
           <p className="text-sm text-muted-foreground">
-            Consulte os disparos de pesquisas por data ou período, acompanhe feedbacks e reenvie
-            mensagens que falharam.
+            Consulte todos os envios e pesquisas realizados via WhatsApp (NPS, Dias sem Comprar,
+            Mensagens de Aniversário e Outras Campanhas), acompanhe feedbacks e reenvie falhas.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -374,11 +402,33 @@ export function SurveysView() {
       <Card className="shadow-sm border-border/60">
         <CardHeader className="pb-3 border-b border-border/40">
           <CardTitle className="text-base font-semibold">
-            Parâmetros de Consulta de Pesquisas
+            Parâmetros de Consulta de Pesquisas e Disparos
           </CardTitle>
         </CardHeader>
         <CardContent className="pt-4 space-y-4">
           <div className="flex flex-wrap items-end gap-3">
+            {/* Dispatch Category Selector */}
+            <div className="space-y-1 w-full sm:w-auto">
+              <Label className="text-xs text-muted-foreground">Tipo de Disparo / Pesquisa</Label>
+              <Select
+                value={draftCategoryFilter}
+                onValueChange={(val) =>
+                  setDraftCategoryFilter(val as "all" | SurveyDispatchCategory)
+                }
+              >
+                <SelectTrigger className="w-full sm:w-[220px] h-9">
+                  <SelectValue placeholder="Todos os disparos" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todos os Disparos</SelectItem>
+                  <SelectItem value="nps">📊 Pesquisa NPS</SelectItem>
+                  <SelectItem value="winback">🔄 Dias sem Comprar</SelectItem>
+                  <SelectItem value="birthday">🎂 Mensagens de Aniversário</SelectItem>
+                  <SelectItem value="campaigns">💬 Outras Campanhas</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
             {/* Period Selector */}
             <div className="space-y-1 w-full sm:w-auto">
               <Label className="text-xs text-muted-foreground">Filtro de Período</Label>

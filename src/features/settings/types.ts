@@ -15,6 +15,10 @@ export interface AppSettingsData {
   email_template_subject: string;
   email_template_body: string;
   current_environment: "test" | "production";
+  winback_enabled: boolean;
+  inactivity_days_threshold: number;
+  winback_cooldown_days: number;
+  winback_min_historical_orders: number;
 }
 
 export interface SystemLogEntry {

@@ -11,15 +11,23 @@ import {
 } from "recharts";
 
 interface TimelineChartProps {
-  data: Array<{ date: string; Enviadas: number; Respondidas: number }>;
+  data: Array<{
+    date: string;
+    Enviadas: number;
+    Respondidas: number;
+    ComprasNovas?: number;
+  }>;
+  showRecurrence?: boolean;
 }
 
-export function TimelineChart({ data }: TimelineChartProps) {
+export function TimelineChart({ data, showRecurrence = false }: TimelineChartProps) {
   return (
     <Card className="shadow-sm border-border/60">
       <CardHeader className="pb-2">
         <CardTitle className="text-base font-semibold">
-          Volume Diário de Envios e Respostas (Últimos 15 Dias)
+          {showRecurrence
+            ? "Volume Diário de Envios, Respostas e Compras Novas (Últimos 15 Dias)"
+            : "Volume Diário de Envios e Respostas (Últimos 15 Dias)"}
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -34,6 +42,10 @@ export function TimelineChart({ data }: TimelineChartProps) {
                 <linearGradient id="colorRespondidas" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
                   <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                </linearGradient>
+                <linearGradient id="colorComprasNovas" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.4} />
+                  <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
@@ -63,6 +75,17 @@ export function TimelineChart({ data }: TimelineChartProps) {
                 fillOpacity={1}
                 fill="url(#colorRespondidas)"
               />
+              {showRecurrence && (
+                <Area
+                  type="monotone"
+                  dataKey="ComprasNovas"
+                  name="Compras Novas (Recorrência)"
+                  stroke="#8b5cf6"
+                  strokeWidth={2}
+                  fillOpacity={1}
+                  fill="url(#colorComprasNovas)"
+                />
+              )}
             </AreaChart>
           </ResponsiveContainer>
         </div>

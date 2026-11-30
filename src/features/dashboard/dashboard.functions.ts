@@ -1,6 +1,88 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import type { DashboardMetrics } from "./types";
+import { getNormalizedCategory } from "@/features/templates/types";
+import { listClosedInvoices } from "@/integrations/sap/sap-client.server";
+import type {
+  CategoryMetrics,
+  DashboardCategoryKey,
+  DashboardMetrics,
+  RecurrenceConversionItem,
+} from "./types";
+
+interface RawSurveyRow {
+  id: string;
+  status: string;
+  score: number | null;
+  comment: string | null;
+  sent_at: string | null;
+  answered_at: string | null;
+  created_at: string;
+  card_code: string;
+  card_name: string | null;
+  sap_doc_entry: number;
+  sap_doc_num: number | null;
+  invoice_date: string | null;
+  invoice_total: number | null;
+  rendered_message: string | null;
+  message_templates?: {
+    id: string;
+    name: string;
+    type?: string | null;
+  } | null;
+}
+
+interface PurchaseEvent {
+  docEntry: number;
+  docNum: number | null;
+  dateStr: string;
+  timestamp: number;
+  total: number;
+}
+
+function classifySurveyCategory(s: RawSurveyRow): DashboardCategoryKey {
+  const tplName = s.message_templates?.name || "";
+  const tplType = s.message_templates?.type || "";
+  const cat = getNormalizedCategory(tplType, tplName);
+
+  if (cat === "reativacao") return "winback";
+  if (cat === "aniversario_cliente" || cat === "aniversario_empresa") return "birthday";
+  if (cat === "pontual") return "campaigns";
+
+  const combinedText = `${tplName} ${s.rendered_message || ""}`.toLowerCase();
+  if (
+    combinedText.includes("[reativa") ||
+    combinedText.includes("sentimos sua falta") ||
+    combinedText.includes("dias sem compra")
+  ) {
+    return "winback";
+  }
+  if (
+    combinedText.includes("[anivers") ||
+    combinedText.includes("feliz aniversário") ||
+    combinedText.includes("feliz aniversario") ||
+    combinedText.includes("aniversário da")
+  ) {
+    return "birthday";
+  }
+  if (combinedText.includes("[pontual]") || combinedText.includes("[campanha]")) {
+    return "campaigns";
+  }
+
+  return "nps";
+}
+
+function extractLinkClicks(comment: string | null | undefined): number {
+  if (!comment) return 0;
+  const match = comment.match(/\[CLIQUES LINK:\s*(\d+)\]/i);
+  return match ? parseInt(match[1], 10) || 0 : 0;
+}
+
+const CATEGORY_LABELS: Record<DashboardCategoryKey, string> = {
+  nps: "NPS (Pesquisa de Satisfação)",
+  winback: "Dias sem Comprar (Reativação)",
+  birthday: "Mensagens de Aniversário",
+  campaigns: "Outras Campanhas",
+};
 
 export const getDashboardMetrics = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -14,15 +96,16 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
       .maybeSingle();
     const currentEnv = settings?.current_environment || "test";
 
-    // Fetch all surveys using pagination to bypass Supabase/PostgREST 1000-row limit
-    let all: Array<{ status: string; score: number | null; sent_at: string | null }> = [];
+    let all: RawSurveyRow[] = [];
     let page = 0;
     const pageSize = 1000;
 
     while (true) {
       const { data: chunk, error } = await supabase
         .from("surveys")
-        .select("status, score, sent_at")
+        .select(
+          "id, status, score, comment, sent_at, answered_at, created_at, card_code, card_name, sap_doc_entry, sap_doc_num, invoice_date, invoice_total, rendered_message, message_templates(id, name, type)",
+        )
         .eq("environment", currentEnv)
         .range(page * pageSize, (page + 1) * pageSize - 1);
 
@@ -32,23 +115,96 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
       }
 
       if (!chunk || chunk.length === 0) break;
-      all = all.concat(chunk);
+      all = all.concat(chunk as unknown as RawSurveyRow[]);
       if (chunk.length < pageSize) break;
       page++;
     }
 
-    const total = all.length;
-    const sentWhatsapp = all.filter((s) => s.status === "sent").length;
-    const answered = all.filter((s) => s.status === "answered").length;
-    const failed = all.filter((s) => s.status === "failed").length;
-    const pending = all.filter((s) => s.status === "pending").length;
-    const sent = sentWhatsapp + answered;
+    const bucketed: Record<DashboardCategoryKey, RawSurveyRow[]> = {
+      nps: [],
+      winback: [],
+      birthday: [],
+      campaigns: [],
+    };
 
-    const scores = all.filter((s) => s.score != null).map((s) => s.score!) ?? [];
-    const promoters = scores.filter((n) => n >= 9).length;
-    const neuters = scores.filter((n) => n === 7 || n === 8).length;
-    const detractors = scores.filter((n) => n <= 6).length;
-    const nps = scores.length ? Math.round(((promoters - detractors) / scores.length) * 100) : null;
+    for (const s of all) {
+      const catKey = classifySurveyCategory(s);
+      bucketed[catKey].push(s);
+    }
+
+    // Build per-client purchase history ONLY for "Dias sem Comprar" (winback) to ensure instant loading
+    const purchasesByClient = new Map<string, Map<number, PurchaseEvent>>();
+
+    const registerPurchase = (
+      cardCode: string | null | undefined,
+      docEntry: number | null | undefined,
+      docNum: number | null | undefined,
+      dateRaw: string | null | undefined,
+      totalRaw: number | null | undefined,
+    ) => {
+      if (!cardCode || !docEntry || docEntry <= 0) return;
+      const cleanDate = (dateRaw || "").slice(0, 10);
+      if (!cleanDate) return;
+      const ts = new Date(`${cleanDate}T23:59:59Z`).getTime();
+      if (!Number.isFinite(ts)) return;
+
+      let clientMap = purchasesByClient.get(cardCode);
+      if (!clientMap) {
+        clientMap = new Map<number, PurchaseEvent>();
+        purchasesByClient.set(cardCode, clientMap);
+      }
+      if (!clientMap.has(docEntry)) {
+        clientMap.set(docEntry, {
+          docEntry,
+          docNum: docNum ?? docEntry,
+          dateStr: cleanDate,
+          timestamp: ts,
+          total: Number(totalRaw ?? 0),
+        });
+      }
+    };
+
+    const hasSentWinback = bucketed.winback.some(
+      (s) => s.status === "sent" || s.status === "sent_email" || s.status === "answered",
+    );
+
+    if (hasSentWinback) {
+      for (const s of all) {
+        registerPurchase(
+          s.card_code,
+          s.sap_doc_entry,
+          s.sap_doc_num,
+          s.invoice_date || s.created_at,
+          s.invoice_total,
+        );
+      }
+
+      try {
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const sixtyDaysAgoIso = new Date(Date.now() - 60 * 24 * 3600 * 1000)
+          .toISOString()
+          .slice(0, 10);
+
+        const sapInvoices = await Promise.race([
+          listClosedInvoices({ from: sixtyDaysAgoIso, to: todayIso }),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+        ]);
+
+        if (Array.isArray(sapInvoices)) {
+          for (const inv of sapInvoices) {
+            registerPurchase(
+              inv.CardCode,
+              inv.DocEntry,
+              inv.SequenceSerial ?? inv.DocNum,
+              inv.DocDate,
+              inv.DocTotal,
+            );
+          }
+        }
+      } catch {
+        // Fail-safe: use local purchase records if SAP is temporarily unreachable
+      }
+    }
 
     const brazilToday = new Intl.DateTimeFormat("en-CA", {
       timeZone: "America/Belem",
@@ -57,86 +213,303 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
       day: "2-digit",
     }).format(new Date());
 
-    const sentToday = all.filter((s) => {
-      if (!s.sent_at) return false;
-      const sentDateStr = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "America/Belem",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }).format(new Date(s.sent_at));
-      return sentDateStr === brazilToday;
-    }).length;
+    const buildCategoryMetrics = (
+      category: DashboardCategoryKey,
+      items: RawSurveyRow[],
+    ): CategoryMetrics => {
+      const total = items.length;
+      const scores = items
+        .filter((s) => s.score != null && typeof s.score === "number")
+        .map((s) => s.score!);
+      const answered = scores.length;
+      let linkClicksTotal = 0;
+      for (const s of items) {
+        linkClicksTotal += extractLinkClicks(s.comment);
+      }
+      const interacted = items.filter(
+        (s) =>
+          extractLinkClicks(s.comment) > 0 ||
+          s.score != null ||
+          (s.comment && s.comment.trim().length > 0),
+      ).length;
+      const failed = items.filter((s) => s.status === "failed").length;
+      const pending = items.filter((s) => s.status === "pending").length;
+      const sentItems = items.filter(
+        (s) => s.status === "sent" || s.status === "sent_email" || s.status === "answered",
+      );
+      const sent = sentItems.length;
 
-    const responseRate = sent > 0 ? Math.round((answered / sent) * 100) : 0;
+      const promoters = scores.filter((n) => n >= 9).length;
+      const neuters = scores.filter((n) => n === 7 || n === 8).length;
+      const detractors = scores.filter((n) => n <= 6).length;
+      const nps = answered > 0 ? Math.round(((promoters - detractors) / answered) * 100) : null;
 
-    // 1. Score distribution (0 to 10)
-    const distributionMap: Record<number, number> = {};
-    for (let i = 0; i <= 10; i++) distributionMap[i] = 0;
-    scores.forEach((s) => {
-      distributionMap[s] = (distributionMap[s] || 0) + 1;
-    });
-    const scoreDistribution = Object.keys(distributionMap).map((k) => ({
-      score: k,
-      Quantidade: distributionMap[Number(k)],
-    }));
+      const sentToday = sentItems.filter((s) => {
+        if (!s.sent_at) return false;
+        const sentDateStr = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "America/Belem",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(new Date(s.sent_at));
+        return sentDateStr === brazilToday;
+      }).length;
 
-    // 2. NPS categories split
-    const npsCategories = [
-      { name: "Promotores (9-10)", value: promoters, color: "#10b981" },
-      { name: "Neutros (7-8)", value: neuters, color: "#f59e0b" },
-      { name: "Detratores (0-6)", value: detractors, color: "#ef4444" },
-    ].filter((c) => c.value > 0);
+      const currentYearMonth = brazilToday.slice(0, 7); // "YYYY-MM"
+      const currentDayOfMonth = Number(brazilToday.slice(8, 10)) || 1;
+      const currentMonthNum = brazilToday.slice(5, 7);
 
-    // 3. Timeline data (last 15 days in America/Belem)
-    const timelineMap: Record<string, { sent: number; answered: number }> = {};
-    for (let i = 14; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const dayStr = d.toLocaleDateString("pt-BR", {
-        timeZone: "America/Belem",
-        day: "2-digit",
-        month: "2-digit",
-      });
-      timelineMap[dayStr] = { sent: 0, answered: 0 };
-    }
+      const currentMonthMap: Record<string, number> = {};
+      for (let d = 1; d <= currentDayOfMonth; d++) {
+        const dayLabel = `${String(d).padStart(2, "0")}/${currentMonthNum}`;
+        currentMonthMap[dayLabel] = 0;
+      }
 
-    all.forEach((s) => {
-      if (!s.sent_at) return;
-      const sentDate = new Date(s.sent_at);
-      const dayStr = sentDate.toLocaleDateString("pt-BR", {
-        timeZone: "America/Belem",
-        day: "2-digit",
-        month: "2-digit",
-      });
-      if (timelineMap[dayStr]) {
-        timelineMap[dayStr].sent++;
-        if (s.status === "answered") {
-          timelineMap[dayStr].answered++;
+      // All 12 months of the current year (Ano Vigente) for the Monthly Bar Chart
+      const generalMonthMap: Record<string, number> = {};
+      const monthNames = [
+        "Jan",
+        "Fev",
+        "Mar",
+        "Abr",
+        "Mai",
+        "Jun",
+        "Jul",
+        "Ago",
+        "Set",
+        "Out",
+        "Nov",
+        "Dez",
+      ];
+      const [curY] = currentYearMonth.split("-").map(Number);
+      for (let mIdx = 0; mIdx < 12; mIdx++) {
+        generalMonthMap[monthNames[mIdx]] = 0;
+      }
+
+      let sentCurrentMonth = 0;
+      for (const s of sentItems) {
+        const rawDate = s.sent_at || s.created_at;
+        if (!rawDate) continue;
+        const dt = new Date(rawDate);
+        const brDateStr = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "America/Belem",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(dt);
+
+        if (brDateStr.slice(0, 7) === currentYearMonth) {
+          sentCurrentMonth++;
+          const dayLabel = `${brDateStr.slice(8, 10)}/${currentMonthNum}`;
+          currentMonthMap[dayLabel] = (currentMonthMap[dayLabel] || 0) + 1;
+        }
+
+        const [y, m] = brDateStr.slice(0, 7).split("-").map(Number);
+        if (y === curY && m >= 1 && m <= 12) {
+          const mLabel = monthNames[m - 1];
+          generalMonthMap[mLabel] = (generalMonthMap[mLabel] || 0) + 1;
         }
       }
-    });
 
-    const timelineData = Object.keys(timelineMap).map((key) => ({
-      date: key,
-      Enviadas: timelineMap[key].sent,
-      Respondidas: timelineMap[key].answered,
-    }));
+      const currentMonthSentChart = Object.keys(currentMonthMap).map((date) => ({
+        date,
+        Envios: currentMonthMap[date],
+      }));
+
+      const generalSentChart = Object.keys(generalMonthMap).map((period) => ({
+        period,
+        Envios: generalMonthMap[period],
+      }));
+
+      const responseRate = sent > 0 ? Math.round((answered / sent) * 100) : 0;
+
+      // Calculate Recurrence ONLY for "winback" ("Dias sem Comprar"):
+      // Checks whether the client's purchase date in SAP changed since the WhatsApp message was sent
+      let recurrenceClientsCount = 0;
+      let recurrenceOrdersCount = 0;
+      let recurrenceRevenue = 0;
+      const recentRecurrences: RecurrenceConversionItem[] = [];
+      const newPurchasesByDay: Record<string, number> = {};
+
+      if (category === "winback") {
+        for (const s of sentItems) {
+          const sentIso = s.sent_at || s.created_at;
+          if (!sentIso || !s.card_code) continue;
+          const sentDateStr = sentIso.slice(0, 10);
+          const previousPurchaseDateStr = (s.invoice_date || "").slice(0, 10);
+          const sentTs = new Date(sentIso).getTime();
+
+          const clientPurchases = purchasesByClient.get(s.card_code);
+          if (!clientPurchases) continue;
+
+          // A purchase counts as recurrence if its SAP purchase date changed (is newer than
+          // the previous purchase date AND occurred on or after the day the winback WhatsApp was sent)
+          const subsequentPurchases = Array.from(clientPurchases.values())
+            .filter(
+              (p) =>
+                p.docEntry !== s.sap_doc_entry &&
+                p.dateStr >= sentDateStr &&
+                (!previousPurchaseDateStr || p.dateStr > previousPurchaseDateStr),
+            )
+            .sort((a, b) => a.timestamp - b.timestamp);
+
+          if (subsequentPurchases.length > 0) {
+            recurrenceClientsCount++;
+            recurrenceOrdersCount += subsequentPurchases.length;
+            for (const sp of subsequentPurchases) {
+              recurrenceRevenue += sp.total;
+              const purchaseDayBR = new Date(`${sp.dateStr}T12:00:00Z`).toLocaleDateString(
+                "pt-BR",
+                {
+                  timeZone: "America/Belem",
+                  day: "2-digit",
+                  month: "2-digit",
+                },
+              );
+              newPurchasesByDay[purchaseDayBR] = (newPurchasesByDay[purchaseDayBR] || 0) + 1;
+            }
+
+            const firstNew = subsequentPurchases[0];
+            const diffDays = Math.max(
+              0,
+              Math.round((firstNew.timestamp - sentTs) / (1000 * 60 * 60 * 24)),
+            );
+
+            recentRecurrences.push({
+              surveyId: s.id,
+              cardCode: s.card_code,
+              cardName: s.card_name || s.card_code,
+              sentAt: sentIso,
+              newDocNum: firstNew.docNum,
+              newInvoiceDate: firstNew.dateStr,
+              newInvoiceTotal: firstNew.total,
+              daysToPurchase: diffDays,
+            });
+          }
+        }
+      }
+
+      recentRecurrences.sort((a, b) => b.newInvoiceDate.localeCompare(a.newInvoiceDate));
+      const recurrenceRate = sent > 0 ? Math.round((recurrenceClientsCount / sent) * 100) : 0;
+
+      // 1. Score distribution (0 to 10)
+      const distributionMap: Record<number, number> = {};
+      for (let i = 0; i <= 10; i++) distributionMap[i] = 0;
+      scores.forEach((s) => {
+        distributionMap[s] = (distributionMap[s] || 0) + 1;
+      });
+      const scoreDistribution = Object.keys(distributionMap).map((k) => ({
+        score: k,
+        Quantidade: distributionMap[Number(k)],
+      }));
+
+      // 2. NPS categories split
+      const npsCategories = [
+        { name: "Promotores (9-10)", value: promoters, color: "#10b981" },
+        { name: "Neutros (7-8)", value: neuters, color: "#f59e0b" },
+        { name: "Detratores (0-6)", value: detractors, color: "#ef4444" },
+      ].filter((c) => c.value > 0);
+
+      // 3. Timeline data (last 15 days in America/Belem)
+      const timelineMap: Record<string, { sent: number; answered: number; newPurchases: number }> =
+        {};
+      for (let i = 14; i >= 0; i--) {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        const dayStr = d.toLocaleDateString("pt-BR", {
+          timeZone: "America/Belem",
+          day: "2-digit",
+          month: "2-digit",
+        });
+        timelineMap[dayStr] = {
+          sent: 0,
+          answered: 0,
+          newPurchases: newPurchasesByDay[dayStr] || 0,
+        };
+      }
+
+      items.forEach((s) => {
+        if (s.sent_at) {
+          const sentDate = new Date(s.sent_at);
+          const sentDayStr = sentDate.toLocaleDateString("pt-BR", {
+            timeZone: "America/Belem",
+            day: "2-digit",
+            month: "2-digit",
+          });
+          if (timelineMap[sentDayStr]) {
+            timelineMap[sentDayStr].sent++;
+          }
+        }
+
+        const hasInteraction =
+          category === "nps"
+            ? s.score != null && typeof s.score === "number"
+            : extractLinkClicks(s.comment) > 0 ||
+              s.score != null ||
+              Boolean(s.comment && s.comment.trim().length > 0);
+
+        if (hasInteraction) {
+          const answerSourceDate = s.answered_at || s.sent_at;
+          if (answerSourceDate) {
+            const ansDate = new Date(answerSourceDate);
+            const ansDayStr = ansDate.toLocaleDateString("pt-BR", {
+              timeZone: "America/Belem",
+              day: "2-digit",
+              month: "2-digit",
+            });
+            if (timelineMap[ansDayStr]) {
+              timelineMap[ansDayStr].answered++;
+            }
+          }
+        }
+      });
+
+      const timelineData = Object.keys(timelineMap).map((key) => ({
+        date: key,
+        Enviadas: timelineMap[key].sent,
+        Respondidas: timelineMap[key].answered,
+        ComprasNovas: timelineMap[key].newPurchases,
+      }));
+
+      return {
+        category,
+        label: CATEGORY_LABELS[category],
+        total,
+        sent,
+        answered,
+        interacted,
+        linkClicksTotal,
+        failed,
+        pending,
+        nps,
+        promoters,
+        neuters,
+        detractors,
+        sentToday,
+        sentCurrentMonth,
+        responseRate,
+        recurrenceClientsCount,
+        recurrenceOrdersCount,
+        recurrenceRevenue,
+        recurrenceRate,
+        recentRecurrences: recentRecurrences.slice(0, 15),
+        scoreDistribution,
+        npsCategories,
+        timelineData,
+        currentMonthSentChart,
+        generalSentChart,
+      };
+    };
+
+    const categories: Record<DashboardCategoryKey, CategoryMetrics> = {
+      nps: buildCategoryMetrics("nps", bucketed.nps),
+      winback: buildCategoryMetrics("winback", bucketed.winback),
+      birthday: buildCategoryMetrics("birthday", bucketed.birthday),
+      campaigns: buildCategoryMetrics("campaigns", bucketed.campaigns),
+    };
 
     return {
-      total,
-      sent,
-      answered,
-      failed,
-      pending,
-      nps,
-      promoters,
-      neuters,
-      detractors,
-      sentToday,
-      responseRate,
-      scoreDistribution,
-      npsCategories,
-      timelineData,
+      ...categories.nps,
+      categories,
     };
   });

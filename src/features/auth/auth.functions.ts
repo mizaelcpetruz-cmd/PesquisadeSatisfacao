@@ -1,10 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import {
+  requireSupabaseAuth,
+  requireSupabaseSession,
+} from "@/integrations/supabase/auth-middleware";
 import type { UserProfileAccess } from "./types";
 
 export const getMyAccess = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireSupabaseSession])
   .handler(async ({ context }): Promise<UserProfileAccess> => {
     const { supabase, userId } = context;
     const { data: profile } = await supabase
@@ -12,6 +15,22 @@ export const getMyAccess = createServerFn({ method: "POST" })
       .select("id, email, full_name, status, require_password_change, phone")
       .eq("id", userId)
       .maybeSingle();
+
+    const status = (profile?.status as "approved" | "pending" | "disabled") || "pending";
+
+    // Do not query roles or system settings if account is not approved
+    if (status !== "approved") {
+      return {
+        userId,
+        email: profile?.email ?? null,
+        fullName: profile?.full_name ?? null,
+        phone: profile?.phone ?? null,
+        status,
+        role: "operador",
+        requirePasswordChange: false,
+        currentEnvironment: "test",
+      };
+    }
 
     const { data: roles } = await supabase.from("user_roles").select("role").eq("user_id", userId);
     const roleList = (roles ?? []).map((r: { role: string }) => r.role);
@@ -29,7 +48,7 @@ export const getMyAccess = createServerFn({ method: "POST" })
       email: profile?.email ?? null,
       fullName: profile?.full_name ?? null,
       phone: profile?.phone ?? null,
-      status: "approved" as const,
+      status,
       role: isAdmin ? ("supervisor" as const) : ("operador" as const),
       requirePasswordChange: !!profile?.require_password_change,
       currentEnvironment: (appSettings?.current_environment as "test" | "production") || "test",
@@ -41,7 +60,11 @@ export const updateMyPassword = createServerFn({ method: "POST" })
   .validator((input: unknown) =>
     z
       .object({
-        newPassword: z.string().min(6, "A nova senha deve ter no mínimo 6 caracteres"),
+        newPassword: z
+          .string()
+          .min(8, "A nova senha deve ter no mínimo 8 caracteres")
+          .regex(/[A-Za-z]/, "A senha deve conter pelo menos uma letra")
+          .regex(/[0-9]/, "A senha deve conter pelo menos um número"),
       })
       .parse(input),
   )
@@ -72,20 +95,14 @@ export const updateMyEmail = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { userId } = context;
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { supabase } = context;
 
-    const { error: authError } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+    // Finding 20: Use the authenticated user's client so Supabase triggers the standard
+    // email confirmation workflow instead of applying an immediate administrative override.
+    const { error: authError } = await supabase.auth.updateUser({
       email: data.newEmail,
-      email_confirm: true,
     });
     if (authError) throw new Error(authError.message);
-
-    const { error: profileError } = await supabaseAdmin
-      .from("profiles")
-      .update({ email: data.newEmail })
-      .eq("id", userId);
-    if (profileError) throw new Error(profileError.message);
 
     return { ok: true };
   });

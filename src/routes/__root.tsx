@@ -35,11 +35,13 @@ function NotFoundComponent() {
   );
 }
 
-function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
+function ErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
   console.error(error);
   const router = useRouter();
   useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
+    reportLovableError(error instanceof Error ? error : new Error(String(error)), {
+      boundary: "tanstack_root_error_component",
+    });
   }, [error]);
 
   return (
@@ -78,14 +80,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Pesquisa de Satisfação Petruz" },
+      { title: "Petruz Conecta" },
       {
         name: "description",
-        content: "Envio de pesquisa de satisfação via WhatsApp para clientes do SAP B1.",
+        content: "Pesquisas NPS e relacionamento com clientes integrados ao SAP Business One.",
       },
       { name: "author", content: "Petruz" },
-      { property: "og:title", content: "Pesquisa de Satisfação Petruz" },
-      { property: "og:description", content: "SAP B1 → WhatsApp." },
+      { property: "og:title", content: "Petruz Conecta" },
+      { property: "og:description", content: "NPS e relacionamento com clientes integrados ao SAP Business One." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "twitter:site", content: "@Lovable" },
@@ -110,7 +112,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="pt-BR">
       <head>
         <HeadContent />
       </head>

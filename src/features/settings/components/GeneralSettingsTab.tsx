@@ -10,7 +10,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ShieldAlert, Plus, Trash2 } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
+import { ShieldAlert, Plus, Trash2, RotateCcw } from "lucide-react";
 import type { AppSettingsData } from "../types";
 import type { SapSubgroup } from "@/integrations/sap/sap.types";
 
@@ -130,6 +132,132 @@ export function GeneralSettingsTab({ form, subgroups, onChange }: GeneralSetting
                 })}
               </div>
             )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Reativação de Clientes Inativos (Relacionamento / Winback) */}
+      <Card className="shadow-sm border-primary/25">
+        <CardHeader className="pb-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <RotateCcw className="size-5 text-primary" />
+                <CardTitle className="text-base font-semibold">
+                  Reativação de Clientes Inativos (Relacionamento WhatsApp)
+                </CardTitle>
+                <Badge variant={form.winback_enabled ? "default" : "secondary"}>
+                  {form.winback_enabled ? "Ativa" : "Pausada"}
+                </Badge>
+              </div>
+              <CardDescription>
+                Configure os parâmetros padrão utilizados para identificar clientes inativos no SAP
+                Business One e controlar os disparos de reativação via WhatsApp.
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2">
+              <Label htmlFor="winback-enabled" className="text-xs font-medium cursor-pointer">
+                Habilitar Reativação
+              </Label>
+              <Switch
+                id="winback-enabled"
+                checked={form.winback_enabled}
+                onCheckedChange={(checked) => onChange({ winback_enabled: checked })}
+              />
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="space-y-2">
+              <Label htmlFor="inactivity-days">Tempo de Inatividade sem Compra (Dias)</Label>
+              <Input
+                id="inactivity-days"
+                type="number"
+                min={15}
+                max={730}
+                disabled={!form.winback_enabled}
+                value={form.inactivity_days_threshold}
+                onChange={(e) =>
+                  onChange({
+                    inactivity_days_threshold: Math.min(
+                      730,
+                      Math.max(15, parseInt(e.target.value, 10) || 120),
+                    ),
+                  })
+                }
+              />
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {[60, 90, 120, 180, 365].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={!form.winback_enabled}
+                    onClick={() => onChange({ inactivity_days_threshold: preset })}
+                    className={`px-2 py-0.5 text-[11px] rounded border transition-colors ${
+                      form.inactivity_days_threshold === preset
+                        ? "bg-primary text-primary-foreground border-primary font-semibold"
+                        : "bg-muted/50 text-muted-foreground border-border hover:text-foreground"
+                    }`}
+                  >
+                    {preset}d
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Clientes sem notas faturadas no SAP há mais de{" "}
+                <strong>{form.inactivity_days_threshold} dias</strong> entram na regra de
+                reativação.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="winback-cooldown">Intervalo entre Contatos de Reativação (Dias)</Label>
+              <Input
+                id="winback-cooldown"
+                type="number"
+                min={1}
+                max={365}
+                disabled={!form.winback_enabled}
+                value={form.winback_cooldown_days}
+                onChange={(e) =>
+                  onChange({
+                    winback_cooldown_days: Math.min(
+                      365,
+                      Math.max(1, parseInt(e.target.value, 10) || 30),
+                    ),
+                  })
+                }
+              />
+              <p className="text-xs text-muted-foreground">
+                Tempo mínimo de carência antes de enviar uma nova mensagem de reativação para o
+                mesmo cliente via WhatsApp.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="winback-min-orders">Mínimo de Compras Anteriores no SAP</Label>
+              <Input
+                id="winback-min-orders"
+                type="number"
+                min={1}
+                max={100}
+                disabled={!form.winback_enabled}
+                value={form.winback_min_historical_orders}
+                onChange={(e) =>
+                  onChange({
+                    winback_min_historical_orders: Math.min(
+                      100,
+                      Math.max(1, parseInt(e.target.value, 10) || 1),
+                    ),
+                  })
+                }
+              />
+              <p className="text-xs text-muted-foreground">
+                Quantidade mínima de pedidos faturados no histórico do cliente para ser elegível à
+                campanha de reativação.
+              </p>
+            </div>
           </div>
         </CardContent>
       </Card>

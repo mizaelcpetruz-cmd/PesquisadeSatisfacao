@@ -28,6 +28,8 @@ import {
   MessageSquare,
   ClipboardList,
   CalendarClock,
+  HeartHandshake,
+  Info,
   LogOut,
   Users,
   Settings,
@@ -35,7 +37,6 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  User,
   Shield,
   KeyRound,
   Menu,
@@ -61,16 +62,20 @@ export const Route = createFileRoute("/_authenticated")({
 
 type NavItem = {
   to: string;
+  search?: Record<string, string>;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   adminOnly?: boolean;
 };
 
-const NAV_MAIN: NavItem[] = [
-  { to: "/", label: "Dashboard", icon: BarChart3 },
-  { to: "/vendas", label: "Notas Fiscais (SAP)", icon: FileText },
-  { to: "/pesquisas", label: "Pesquisas", icon: ClipboardList },
-  { to: "/templates", label: "Mensagens", icon: MessageSquare },
+const NAV_NPS: NavItem[] = [
+  { to: "/", label: "Painel Geral", icon: BarChart3 },
+  { to: "/vendas", label: "Envio manual", icon: FileText },
+  { to: "/pesquisas", label: "Pesquisas Realizadas", icon: ClipboardList },
+];
+
+const NAV_DISPATCH: NavItem[] = [
+  { to: "/templates", label: "Modelos de Mensagens", icon: MessageSquare },
   { to: "/agendamentos", label: "Agendamentos", icon: CalendarClock },
 ];
 
@@ -109,6 +114,17 @@ const getInitials = (name?: string | null, email?: string | null): string => {
 function AuthedLayout() {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const searchStr = useRouterState({ select: (s) => s.location.searchStr });
+
+  const isNavItemActive = (item: NavItem) => {
+    if (pathname !== item.to) return false;
+    if (item.search?.aba) {
+      const params = new URLSearchParams(searchStr);
+      const currentTab = params.get("aba") || "campanhas";
+      return currentTab === item.search.aba;
+    }
+    return true;
+  };
 
   const { data: me } = useQuery({
     queryKey: ["my-access"],
@@ -201,7 +217,7 @@ function AuthedLayout() {
           <Link
             to="/"
             className="flex items-center gap-3 overflow-hidden group w-full"
-            title="Pesquisa de Satisfação Petruz"
+            title="Petruz Conecta"
           >
             <SatisfactionIcon className="size-9 shrink-0 transition-transform duration-200 group-hover:scale-105" />
             <div
@@ -212,10 +228,10 @@ function AuthedLayout() {
               }`}
             >
               <div className="font-bold text-sm tracking-tight text-sidebar-foreground truncate">
-                Petruz Satisfação
+                Petruz Conecta
               </div>
               <div className="text-[10px] text-sidebar-foreground/60 font-medium uppercase tracking-wider truncate">
-                Vendas & Marketing
+                NPS & Relacionamento
               </div>
             </div>
           </Link>
@@ -223,7 +239,7 @@ function AuthedLayout() {
 
         {/* Scrollable Navigation Items */}
         <nav className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-6">
-          {/* Main Menu */}
+          {/* Grupo 1: NPS */}
           <div className="space-y-1">
             <div
               className={`px-3 text-[10px] font-bold uppercase tracking-wider text-sidebar-foreground/50 whitespace-nowrap overflow-hidden transition-all duration-300 ease-in-out ${
@@ -232,16 +248,59 @@ function AuthedLayout() {
                   : "max-h-6 opacity-100 pb-1.5 translate-x-0"
               }`}
             >
-              Navegação
+              NPS
             </div>
 
-            {NAV_MAIN.map((item) => {
+            {NAV_NPS.map((item) => {
               const Icon = item.icon;
-              const isActive = pathname === item.to;
+              const isActive = isNavItemActive(item);
               return (
                 <Link
-                  key={item.to}
+                  key={item.label}
                   to={item.to}
+                  search={item.search}
+                  className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group overflow-hidden ${
+                    isActive
+                      ? "bg-sidebar-primary text-sidebar-primary-foreground font-semibold shadow-sm"
+                      : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                  }`}
+                  title={isCollapsed ? item.label : undefined}
+                >
+                  <Icon className="size-5 shrink-0 transition-transform duration-200 group-hover:scale-105" />
+                  <span
+                    className={`whitespace-nowrap overflow-hidden transition-all duration-300 ease-in-out ${
+                      isCollapsed
+                        ? "max-w-0 opacity-0 -translate-x-3 pointer-events-none"
+                        : "max-w-[180px] opacity-100 translate-x-0"
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+
+          {/* Seção Central (Entre NPS e Informações): Disparos & Agendamentos WhatsApp */}
+          <div className="space-y-1 pt-2 border-t border-sidebar-border/60">
+            <div
+              className={`px-3 text-[10px] font-bold uppercase tracking-wider text-sidebar-foreground/50 whitespace-nowrap overflow-hidden transition-all duration-300 ease-in-out ${
+                isCollapsed
+                  ? "max-h-0 opacity-0 pb-0 -translate-x-2 pointer-events-none"
+                  : "max-h-6 opacity-100 pb-1.5 translate-x-0"
+              }`}
+            >
+              Disparos WhatsApp
+            </div>
+
+            {NAV_DISPATCH.map((item) => {
+              const Icon = item.icon;
+              const isActive = isNavItemActive(item);
+              return (
+                <Link
+                  key={item.label}
+                  to={item.to}
+                  search={item.search}
                   className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group overflow-hidden ${
                     isActive
                       ? "bg-sidebar-primary text-sidebar-primary-foreground font-semibold shadow-sm"
@@ -344,10 +403,10 @@ function AuthedLayout() {
             <SatisfactionIcon className="size-8 shrink-0" />
             <div className="flex flex-col truncate">
               <SheetTitle className="font-bold text-sm text-sidebar-foreground truncate">
-                Petruz Satisfação
+                Petruz Conecta
               </SheetTitle>
               <div className="text-[10px] text-sidebar-foreground/60 font-medium uppercase tracking-wider">
-                Vendas & Marketing
+                NPS & Relacionamento
               </div>
             </div>
           </SheetHeader>
@@ -355,15 +414,42 @@ function AuthedLayout() {
           <nav className="p-3 space-y-6 overflow-y-auto max-h-[calc(100vh-4rem)]">
             <div className="space-y-1">
               <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-sidebar-foreground/50 pb-1.5">
-                Navegação
+                NPS
               </div>
-              {NAV_MAIN.map((item) => {
+              {NAV_NPS.map((item) => {
                 const Icon = item.icon;
-                const isActive = pathname === item.to;
+                const isActive = isNavItemActive(item);
                 return (
                   <Link
-                    key={item.to}
+                    key={item.label}
                     to={item.to}
+                    search={item.search}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ${
+                      isActive
+                        ? "bg-sidebar-primary text-sidebar-primary-foreground font-semibold shadow-sm"
+                        : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                    }`}
+                  >
+                    <Icon className="size-5 shrink-0" />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+
+            <div className="space-y-1 pt-2 border-t border-sidebar-border/60">
+              <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-sidebar-foreground/50 pb-1.5">
+                Disparos WhatsApp
+              </div>
+              {NAV_DISPATCH.map((item) => {
+                const Icon = item.icon;
+                const isActive = isNavItemActive(item);
+                return (
+                  <Link
+                    key={item.label}
+                    to={item.to}
+                    search={item.search}
                     onClick={() => setMobileMenuOpen(false)}
                     className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ${
                       isActive

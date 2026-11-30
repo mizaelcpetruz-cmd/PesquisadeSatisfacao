@@ -1,4 +1,6 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { generateSurveyToken } from "@/core/security/survey-token";
+import { getSafeBaseUrl } from "@/core/config/env.server";
 import {
   sendWhatsAppTemplate,
   sendWhatsAppText,
@@ -56,58 +58,90 @@ export class SurveyRetryService {
         `[SurveyRetryService] Reenviando ${failedSurveys.length} pesquisas com falha via WhatsApp.`,
       );
 
+      const { getBusinessPartnerContact, pickPhone } =
+        await import("@/integrations/sap/sap-client.server");
+      const { validateAndFormatE164Mobile } = await import("@/core/utils/phone.utils");
+
       for (const survey of failedSurveys) {
         const attempts = (survey.retry_count || 0) + 1;
         let success = false;
         let lastError = "";
 
-        // Try WhatsApp if valid phone is available
-        if (survey.phone && survey.phone !== "NÃO ENCONTRADO") {
-          try {
-            const template = survey.message_templates;
-            const vars = {
-              nome_cliente: survey.contact_name || survey.card_name || "",
-              id_pedido: survey.id,
-              nota_url: `https://pesquisa.petruz.com/api/public/nps/responder?pedido=${survey.id}&nota=`,
-            };
+        // Re-validate consent (opt-out) and official phone directly from SAP before retrying
+        let bp: Awaited<ReturnType<typeof getBusinessPartnerContact>> = null;
+        try {
+          bp = await getBusinessPartnerContact(survey.card_code, true);
+        } catch (bpErr) {
+          lastError = `Falha ao validar parceiro no SAP: ${bpErr instanceof Error ? bpErr.message : String(bpErr)}`;
+        }
 
-            if (template?.zenvia_template_id) {
-              const res = await sendWhatsAppTemplate({
-                to: survey.phone,
-                templateId: template.zenvia_template_id,
-                fields: vars,
-              });
-              await supabaseAdmin
-                .from("surveys")
-                .update({
-                  status: "sent",
-                  zenvia_message_id: res.id,
-                  retry_count: attempts,
-                  updated_at: new Date().toISOString(),
-                  error_message: null,
-                })
-                .eq("id", survey.id);
-              success = true;
-            } else if (template?.body) {
-              const body = renderTemplate(template.body, vars);
-              const res = await sendWhatsAppText({ to: survey.phone, text: body });
-              await supabaseAdmin
-                .from("surveys")
-                .update({
-                  status: "sent",
-                  zenvia_message_id: res.id,
-                  retry_count: attempts,
-                  updated_at: new Date().toISOString(),
-                  error_message: null,
-                })
-                .eq("id", survey.id);
-              success = true;
-            }
-          } catch (wErr) {
-            lastError = `Reenvio WhatsApp falhou: ${wErr instanceof Error ? wErr.message : String(wErr)}`;
-          }
+        if (!bp) {
+          lastError = lastError || "Parceiro de negócios não confirmado no SAP (envio abortado).";
+        } else if (bp.U_RecebePesquisa === "0" || bp.U_RecebePesquisa === 0) {
+          await supabaseAdmin
+            .from("surveys")
+            .update({
+              retry_count: maxRetryAttempts,
+              updated_at: new Date().toISOString(),
+              error_message: "Reenvio cancelado: Cliente optou por não receber pesquisas (Opt-Out no SAP).",
+            })
+            .eq("id", survey.id);
+          continue;
         } else {
-          lastError = "Cliente sem telefone celular / WhatsApp cadastrado no SAP.";
+          const sapPhone = pickPhone(bp);
+          const phoneCheck = validateAndFormatE164Mobile(sapPhone);
+          if (phoneCheck.valid && phoneCheck.e164) {
+            const officialPhone = phoneCheck.e164;
+            try {
+              const template = survey.message_templates;
+              const baseUrl = getSafeBaseUrl();
+              const vars = {
+                nome_cliente: survey.contact_name || survey.card_name || "",
+                id_pedido: survey.id,
+                nota_url: `${baseUrl}/api/public/nps/responder?pedido=${survey.id}&token=${generateSurveyToken(survey.id)}&nota=`,
+              };
+
+              if (template?.zenvia_template_id) {
+                const res = await sendWhatsAppTemplate({
+                  to: officialPhone,
+                  templateId: template.zenvia_template_id,
+                  fields: vars,
+                });
+                await supabaseAdmin
+                  .from("surveys")
+                  .update({
+                    status: "sent",
+                    phone: officialPhone,
+                    zenvia_message_id: res.id,
+                    retry_count: attempts,
+                    updated_at: new Date().toISOString(),
+                    error_message: null,
+                  })
+                  .eq("id", survey.id);
+                success = true;
+              } else if (template?.body) {
+                const body = renderTemplate(template.body, vars);
+                const res = await sendWhatsAppText({ to: officialPhone, text: body });
+                await supabaseAdmin
+                  .from("surveys")
+                  .update({
+                    status: "sent",
+                    phone: officialPhone,
+                    zenvia_message_id: res.id,
+                    retry_count: attempts,
+                    updated_at: new Date().toISOString(),
+                    error_message: null,
+                  })
+                  .eq("id", survey.id);
+                success = true;
+              }
+            } catch (wErr) {
+              lastError = `Reenvio WhatsApp falhou: ${wErr instanceof Error ? wErr.message : String(wErr)}`;
+            }
+          } else {
+            lastError =
+              phoneCheck.error || "Cliente sem telefone celular / WhatsApp cadastrado no SAP.";
+          }
         }
 
         // Update retry attempt if still failed

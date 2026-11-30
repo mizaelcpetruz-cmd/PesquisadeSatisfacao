@@ -59,8 +59,8 @@ export function UserCreateModal({ open, onOpenChange, onSave, isSaving }: UserCr
       return toast.warning("Preencha todos os campos obrigatórios.");
     }
 
-    if (password.length < 6) {
-      return toast.warning("A senha provisória deve ter no mínimo 6 caracteres.");
+    if (password.length < 8) {
+      return toast.warning("A senha provisória deve ter no mínimo 8 caracteres.");
     }
 
     if (password !== confirmPassword) {

@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { requireSupabaseAuth, assertRoles } from "@/integrations/supabase/auth-middleware";
 import {
   listClosedInvoices,
   fetchBusinessPartnersBatch,
@@ -12,18 +12,47 @@ import {
 import { formatInvoiceDateUTC } from "@/core/utils/date.utils";
 import type { InvoiceListItem, SaleRow } from "@/integrations/sap/sap.types";
 
-const RangeSchema = z.object({
-  from: z.string(),
-  to: z.string(),
-  forceFresh: z.boolean().optional(),
-});
+const RangeSchema = z
+  .object({
+    from: z
+      .string()
+      .refine(
+        (v) => v === "failed" || /^\d{4}-\d{2}-\d{2}$/.test(v),
+        "Data inicial inválida (use formato AAAA-MM-DD)",
+      ),
+    to: z
+      .string()
+      .refine(
+        (v) => v === "failed" || /^\d{4}-\d{2}-\d{2}$/.test(v),
+        "Data final inválida (use formato AAAA-MM-DD)",
+      ),
+    forceFresh: z.boolean().optional(),
+  })
+  .refine(
+    (data) => {
+      if (data.from === "failed" || data.to === "failed") return true;
+      const dFrom = new Date(data.from);
+      const dTo = new Date(data.to);
+      if (isNaN(dFrom.getTime()) || isNaN(dTo.getTime())) return false;
+      if (dFrom > dTo) return false;
+      const diffDays = (dTo.getTime() - dFrom.getTime()) / (1000 * 3600 * 24);
+      return diffDays <= 90;
+    },
+    { message: "Intervalo de datas inválido ou excede o limite máximo de 90 dias." },
+  );
 
 export const fetchClosedSales = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => RangeSchema.parse(input))
-  .handler(async ({ data }): Promise<SaleRow[]> => {
+  .handler(async ({ data, context }): Promise<SaleRow[]> => {
+    await assertRoles(context, ["admin", "operador"]);
     if (data.forceFresh) {
-      clearBpContactCache();
+      const { checkSharedRateLimit } = await import("@/core/security/rate-limiter");
+      if (!(await checkSharedRateLimit(`force_fresh_${context.userId}`, 2, 60 * 1000))) {
+        console.warn(`[SAP] forceFresh limitado para operador ${context.userId}`);
+      } else {
+        clearBpContactCache();
+      }
     }
 
     // Special mode: Fetch invoices that had dispatch failures in the past
@@ -150,7 +179,12 @@ export const fetchClosedSales = createServerFn({ method: "POST" })
   });
 
 const SingleContactSchema = z.object({
-  cardCode: z.string().min(1, "CardCode obrigatório"),
+  cardCode: z
+    .string()
+    .trim()
+    .min(1, "CardCode obrigatório")
+    .max(50, "CardCode deve ter no máximo 50 caracteres")
+    .regex(/^[A-Za-z0-9._-]+$/, "Formato de CardCode inválido"),
 });
 
 /**
@@ -159,7 +193,8 @@ const SingleContactSchema = z.object({
 export const refreshSingleContact = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => SingleContactSchema.parse(input))
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
+    await assertRoles(context, ["admin", "operador"]);
     const bp = await getBusinessPartnerContact(data.cardCode, true);
     return {
       cardCode: data.cardCode,
