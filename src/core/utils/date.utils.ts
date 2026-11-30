@@ -260,5 +260,7 @@ export function isBusinessDay(date: Date = new Date()): boolean {
  */
 export function isCommercialHour(timeStr: string): boolean {
   if (!/^\d{2}:\d{2}$/.test(timeStr)) return false;
+  const [hour, minute] = timeStr.split(":").map(Number);
+  if (hour > 23 || minute > 59) return false;
   return timeStr >= "08:00" && timeStr <= "18:00";
 }

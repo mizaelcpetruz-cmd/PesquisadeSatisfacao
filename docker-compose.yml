@@ -13,3 +13,18 @@ services:
       - TRUST_PROXY=true
       - TRUSTED_PROXY_HEADER=x-forwarded-for
       - ZENVIA_WEBHOOK_REQUIRE_SIGNATURE=true
+      - ENABLE_INTERNAL_CRON_SCHEDULER=false
+
+  scheduler:
+    build: .
+    container_name: petruz-satisfacao-scheduler
+    restart: always
+    depends_on:
+      - app
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - CRON_TARGET_URL=http://app:4046/api/public/cron/run
+      - CRON_INTERVAL_SECONDS=60
+    command: ["node", "scripts/cron-scheduler.mjs"]

@@ -7,6 +7,7 @@ import { isOptOutCommand } from "@/core/utils/phone.utils";
 import {
   getBusinessPartnerContact,
   updateBusinessPartnerOptOut,
+  hasExplicitSurveyConsent,
 } from "@/integrations/sap/sap-client.server";
 import { readLimitedBody } from "@/core/security/http-safety";
 import {
@@ -251,13 +252,15 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
                       "Parceiro de negócios não confirmado no SAP para validar consentimento de e-mail.",
                     );
                   }
-                  if (bp.U_RecebePesquisa === "0" || bp.U_RecebePesquisa === 0) {
+                  const consent = hasExplicitSurveyConsent(bp.U_RecebePesquisa);
+                  if (!consent.allowed) {
                     await supabaseAdmin
                       .from("surveys")
                       .update({
                         status: "failed",
                         error_message:
-                          "Transbordo para e-mail cancelado: Cliente com Opt-Out ativo no SAP.",
+                          consent.reason ||
+                          "Transbordo para e-mail cancelado: Cliente sem consentimento explícito no SAP.",
                         updated_at: new Date().toISOString(),
                       })
                       .eq("id", survey.id);

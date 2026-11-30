@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -56,14 +57,35 @@ export function RelationshipView() {
           <div className="flex items-center gap-2 text-sm text-primary">
             <HeartHandshake className="size-4" /> Informações · Relacionamento Petruz
           </div>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight">
-            Informações sobre Questões de Relacionamento
+            <h1 className="mt-1 text-2xl font-bold tracking-tight">
+            Relacionamento com Clientes SAP
           </h1>
           <p className="text-sm text-muted-foreground">
             Diretrizes, regras de negócio no SAP e funcionamento dos disparos de relacionamento
             exclusivos via WhatsApp.
           </p>
         </div>
+      </div>
+
+      <div className="flex flex-wrap gap-3">
+        <Link
+          to="/agendamentos"
+          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
+        >
+          Gerenciar agendamentos
+        </Link>
+        <Link
+          to="/templates"
+          className="rounded-md border px-4 py-2 text-sm font-medium hover:bg-accent"
+        >
+          Gerenciar modelos WhatsApp
+        </Link>
+        <Link
+          to="/configuracoes"
+          className="rounded-md border px-4 py-2 text-sm font-medium hover:bg-accent"
+        >
+          Configurar regra SAP
+        </Link>
       </div>
 
       {/* Resumo Centralizado */}

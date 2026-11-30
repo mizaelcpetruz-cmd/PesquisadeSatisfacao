@@ -1,11 +1,29 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth, assertRoles } from "@/integrations/supabase/auth-middleware";
+import { getNormalizedCategory, isTemplateActive } from "@/features/templates/types";
 
 const ScheduleCreateSchema = z.object({
   name: z.string().trim().min(2, "Nome deve ter no mínimo 2 caracteres"),
-  period: z.string().min(1, "Período é obrigatório"),
+  period: z
+    .string()
+    .trim()
+    .refine(
+      (value) =>
+        ["yesterday", "day", "today", "week"].includes(value) ||
+        /^week:[1-5]$/.test(value) ||
+        value === "month" ||
+        /^month:(?:[1-9]|[12]\d|3[01])$/.test(value) ||
+        /^rel:winback:(?:[3-9]\d|[1-6]\d\d|7[0-2]\d|730)$/.test(value) ||
+        ["rel:customer_birthday", "rel:company_anniversary", "rel:one_off"].includes(value),
+      "Tipo ou período de agendamento inválido.",
+    ),
   templateId: z.string().uuid("Selecione um modelo válido"),
+  audienceCardCodes: z
+    .array(z.string().trim().regex(/^[A-Za-z0-9._-]{1,50}$/))
+    .max(200)
+    .optional()
+    .default([]),
   runTime: z
     .string()
     .regex(/^\d{2}:\d{2}$/, "Horário inválido (formato HH:MM)")
@@ -14,26 +32,38 @@ const ScheduleCreateSchema = z.object({
     }),
 });
 
-function isRelationshipPeriodOrName(period: string, name?: string): boolean {
-  if (period.trim().toLowerCase().startsWith("rel:")) return true;
-  if (name && /\[(REATIVA|ANIVERS|PONTUAL)/i.test(name)) return true;
-  return false;
-}
-
 export const createSchedule = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => ScheduleCreateSchema.parse(input))
   .handler(async ({ data, context }) => {
     await assertRoles(context, ["admin", "operador"]);
 
-    // Scope guard for NPS Pilot: block creation of unimplemented relationship schedules on the server
-    if (isRelationshipPeriodOrName(data.period, data.name)) {
-      throw new Error(
-        "Os agendamentos automáticos de relacionamento estão bloqueados durante o piloto de NPS.",
-      );
-    }
-
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+    const { data: template, error: templateError } = await supabaseAdmin
+      .from("message_templates")
+      .select("id, name, type")
+      .eq("id", data.templateId)
+      .maybeSingle();
+    if (templateError || !template) throw new Error("Modelo de mensagem não encontrado.");
+    if (!isTemplateActive(template)) throw new Error("O modelo selecionado está inativo.");
+
+    const category = getNormalizedCategory(template.type, template.name);
+    const scheduleCategory = data.period.startsWith("rel:winback")
+      ? "reativacao"
+      : data.period === "rel:customer_birthday"
+        ? "aniversario_cliente"
+        : data.period === "rel:company_anniversary"
+          ? "aniversario_empresa"
+          : data.period === "rel:one_off"
+            ? "pontual"
+            : "inicial";
+    if (category !== scheduleCategory) {
+      throw new Error("O modelo selecionado não corresponde ao tipo deste agendamento.");
+    }
+    if (data.period === "rel:one_off" && data.audienceCardCodes.length === 0) {
+      throw new Error("Campanhas pontuais precisam informar os CardCodes de destinatários.");
+    }
 
     let { data: row, error } = await supabaseAdmin
       .from("schedules")
@@ -41,28 +71,12 @@ export const createSchedule = createServerFn({ method: "POST" })
         name: data.name,
         period: data.period,
         template_id: data.templateId,
+        audience_card_codes: data.audienceCardCodes,
         run_time: data.runTime,
         enabled: true,
       })
       .select("id")
       .single();
-
-    // Compatibility fallback if legacy schedules_period_check constraint has not been migrated yet
-    if (error && (error.code === "23514" || error.message.includes("schedules_period_check"))) {
-      const retry = await supabaseAdmin
-        .from("schedules")
-        .insert({
-          name: data.name,
-          period: "yesterday",
-          template_id: data.templateId,
-          run_time: data.runTime,
-          enabled: true,
-        })
-        .select("id")
-        .single();
-      row = retry.data;
-      error = retry.error;
-    }
 
     if (error || !row) throw new Error(error?.message || "Falha ao criar agendamento.");
     return { ok: true, id: row.id };
@@ -81,20 +95,6 @@ export const toggleSchedule = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertRoles(context, ["admin", "operador"]);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-
-    if (data.enabled) {
-      const { data: existing } = await supabaseAdmin
-        .from("schedules")
-        .select("name, period")
-        .eq("id", data.id)
-        .maybeSingle();
-
-      if (existing && isRelationshipPeriodOrName(existing.period || "", existing.name || "")) {
-        throw new Error(
-          "Agendamentos de relacionamento não podem ser ativados durante o piloto de NPS.",
-        );
-      }
-    }
 
     const { error } = await supabaseAdmin
       .from("schedules")

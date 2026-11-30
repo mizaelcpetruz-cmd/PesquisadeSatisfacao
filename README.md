@@ -1,6 +1,6 @@
-# 📊 Sistema de Pesquisa de Satisfação NPS — Petruz
+# Petruz Conecta — NPS e Relacionamento via WhatsApp + SAP
 
-Plataforma integrada para gestão, automação e envio de pesquisas de satisfação (**NPS**) via **WhatsApp (Zenvia)** e **E-mail**, sincronizada com pedidos e notas fiscais do **SAP Business One** e gerenciada em tempo real com **Supabase**.
+Plataforma da Petruz para disparos de mensagens via **WhatsApp (Zenvia)** com dados do **SAP Business One**. Reúne a pesquisa de satisfação **NPS** e frentes independentes de relacionamento: reativação de clientes inativos, aniversários de contatos, aniversários de empresas parceiras e campanhas pontuais. O histórico, as regras de envio e as métricas são administrados no sistema com **Supabase**.
 
 ---
 

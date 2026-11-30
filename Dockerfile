@@ -22,7 +22,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=builder --chown=node:node /app/dist ./dist
-COPY --from=builder --chown=node:node /app/vite.config.ts ./vite.config.ts
+COPY --from=builder --chown=node:node /app/scripts ./scripts
 RUN chown -R node:node /app
 
 USER node

@@ -19,6 +19,7 @@ import {
 import { Loader2, Calendar, ShieldCheck, AlertCircle, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { isCommercialHour } from "@/core/utils/date.utils";
+import { getNormalizedCategory, isTemplateActive } from "@/features/templates/types";
 
 export type DispatchCategory =
   | "nps"
@@ -30,19 +31,24 @@ export type DispatchCategory =
 interface ScheduleModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  templates: Array<{ id: string; name: string }>;
+  templates: Array<{ id: string; name: string; type?: string | null }>;
   defaultInactivityDays?: number;
   onSave: (data: {
     name: string;
     period: string;
     templateId: string;
     runTime: string;
+    audienceCardCodes?: string[];
   }) => Promise<void>;
   isSaving: boolean;
 }
 
-const DISPATCH_CATEGORIES: Array<{ value: DispatchCategory; label: string; disabled?: boolean }> = [
+const DISPATCH_CATEGORIES: Array<{ value: DispatchCategory; label: string }> = [
   { value: "nps", label: "📊 Pesquisa de Satisfação (NPS — Notas Fiscais SAP)" },
+  { value: "winback", label: "🔄 Reativação de clientes inativos" },
+  { value: "customer_birthday", label: "🎂 Aniversário do contato do cliente" },
+  { value: "company_anniversary", label: "🎉 Aniversário da empresa cliente" },
+  { value: "one_off", label: "💬 Campanha pontual de WhatsApp" },
 ];
 
 const PERIOD_TYPES = [
@@ -76,6 +82,17 @@ export function ScheduleModal({
   const [inactivityDays, setInactivityDays] = useState(() => String(defaultInactivityDays));
   const [templateId, setTemplateId] = useState("");
   const [runTime, setRunTime] = useState("09:00");
+  const [audienceCardCodesText, setAudienceCardCodesText] = useState("");
+
+  const matchingTemplates = templates.filter((template) => {
+    if (!isTemplateActive(template)) return false;
+    const category = getNormalizedCategory(template.type, template.name);
+    if (dispatchCategory === "nps") return category === "inicial";
+    if (dispatchCategory === "winback") return category === "reativacao";
+    if (dispatchCategory === "customer_birthday") return category === "aniversario_cliente";
+    if (dispatchCategory === "company_anniversary") return category === "aniversario_empresa";
+    return category === "pontual";
+  });
 
   const isTimeValid = useMemo(() => isCommercialHour(runTime), [runTime]);
 
@@ -106,6 +123,20 @@ export function ScheduleModal({
       return toast.error(
         "O horário deve ser estritamente em horário comercial (entre 08:00 e 18:00).",
       );
+    }
+
+    if (!matchingTemplates.some((template) => template.id === templateId)) {
+      return toast.warning("Selecione um modelo ativo da mesma categoria do agendamento.");
+    }
+
+    const audienceCardCodes = [...new Set(
+      audienceCardCodesText.split(/[\s,;]+/).map((value) => value.trim()).filter(Boolean),
+    )];
+    if (dispatchCategory === "one_off" && audienceCardCodes.length === 0) {
+      return toast.warning("Informe ao menos um CardCode SAP para limitar a campanha pontual.");
+    }
+    if (audienceCardCodes.some((code) => !/^[A-Za-z0-9._-]{1,50}$/.test(code))) {
+      return toast.error("A lista contém um CardCode SAP inválido.");
     }
 
     let encodedPeriod = periodType;
@@ -140,7 +171,13 @@ export function ScheduleModal({
       }
     }
 
-    await onSave({ name: finalName, period: encodedPeriod, templateId, runTime });
+    await onSave({
+      name: finalName,
+      period: encodedPeriod,
+      templateId,
+      runTime,
+      audienceCardCodes: dispatchCategory === "one_off" ? audienceCardCodes : [],
+    });
     setDispatchCategory("nps");
     setName("");
     setPeriodType("yesterday");
@@ -148,6 +185,7 @@ export function ScheduleModal({
     setMonthDay("20");
     setInactivityDays("120");
     setRunTime("09:00");
+    setAudienceCardCodesText("");
   };
 
   return (
@@ -281,6 +319,26 @@ export function ScheduleModal({
               </div>
             )}
 
+            {dispatchCategory === "one_off" && (
+              <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3.5">
+                <Label htmlFor="campaign-card-codes" className="text-xs font-semibold text-primary">
+                  Clientes da campanha (CardCode SAP)
+                </Label>
+                <textarea
+                  id="campaign-card-codes"
+                  value={audienceCardCodesText}
+                  onChange={(event) => setAudienceCardCodesText(event.target.value)}
+                  placeholder="C00001, C00002, C00003"
+                  className="min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm"
+                  maxLength={10000}
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Informe os códigos separados por espaço, vírgula ou quebra de linha. A campanha
+                  não será enviada para toda a base automaticamente.
+                </p>
+              </div>
+            )}
+
             <div className="space-y-1">
               <Label>Modelo de Mensagem WhatsApp</Label>
               <Select value={templateId} onValueChange={setTemplateId} required>
@@ -288,7 +346,7 @@ export function ScheduleModal({
                   <SelectValue placeholder="Selecione um modelo cadastrado" />
                 </SelectTrigger>
                 <SelectContent>
-                  {templates.map((t) => (
+                  {matchingTemplates.map((t) => (
                     <SelectItem key={t.id} value={t.id}>
                       {t.name}
                     </SelectItem>

@@ -120,3 +120,54 @@ Localizado no topo do menu lateral esquerdo, o **Painel Geral** concentra todos 
 - **Banco de Dados (`supabase/migrations/`):**
   - `20261109120000_security_hardening.sql` — Políticas RLS exigindo `is_approved_user`, deduplicação de webhooks, unicidade de pesquisas por NF/ambiente e rate limit distribuído.
   - `20261117140000_relationship_campaigns.sql` — Parâmetros de Reativação de Clientes Inativos em `app_settings` e suporte centralizado a todos os tipos de agendamento em `schedules`.
+- **Execução em Produção e Agendador (`scripts/` e Docker):**
+  - `scripts/prod-server.mjs` — Servidor HTTP de produção (`npm start`), substituindo `vite preview`. Serve os assets estáticos de `dist/client` com cache imutável e delega SSR e rotas de API ao bundle `dist/server/server.js`.
+  - `scripts/cron-scheduler.mjs` — Agendador dedicado de produção (`npm run cron:worker`) que aciona `POST /api/public/cron/run` autenticado com `x-cron-key: CRON_SECRET`.
+  - `tests/pilot-scope.test.ts` — Suíte de testes automatizados do escopo do piloto de NPS (`npm test`).
+
+---
+
+## 4. Execução em Produção e Operação do Agendador (Cron)
+
+### 4.1. Servidor de Produção (`scripts/prod-server.mjs`)
+Em produção, a aplicação **não utiliza `vite preview`** nem depende de rotinas do servidor de desenvolvimento (`vite dev`). O comando de inicialização de produção é:
+
+```bash
+npm run build
+npm start
+# Equivale a: node scripts/prod-server.mjs
+```
+
+- **Porta e Host:** Controlados por `PORT` (padrão `3000`) e `HOST` (padrão `0.0.0.0`).
+- **Assets Estáticos e SSR:** Arquivos gerados em `dist/client/assets/*` são servidos com `Cache-Control: public, max-age=31536000, immutable`, enquanto chamadas dinâmicas e de API são processadas pelo handler SSR compilado em `dist/server/server.js`.
+
+### 4.2. Agendador de Produção (`scripts/cron-scheduler.mjs`)
+Os envios automáticos de pesquisas NPS e as retentativas de pesquisas com falha são disparados por um agendador real de produção que chama o endpoint `POST /api/public/cron/run`:
+
+- **Frequência:** A cada **60 segundos** (`CRON_INTERVAL_MS=60000`, mínimo permitido de `15000ms`), com verificação interna de janela comercial (`08:00` às `18:00`, Segunda a Sexta, exceto feriados nacionais, no fuso `America/Belem`) e proteção contra sobreposição de ciclos (`isRunning`).
+- **Autenticação:** O agendador envia o cabeçalho HTTP `x-cron-key: <CRON_SECRET>` (ou `Authorization: Bearer <CRON_SECRET>`). O endpoint `/api/public/cron/run` valida a chave com comparação *timing-safe* (`crypto.timingSafeEqual`) e aplica *rate limiting* distribuído antes de iniciar o processamento.
+- **Modos de Operação em Produção:**
+  1. **Docker Compose (Serviço Dedicado `scheduler`):**
+     No arquivo `docker-compose.yml`, o serviço `scheduler` executa `node scripts/cron-scheduler.mjs` em container isolado apontando para `CRON_TARGET_URL=http://app:3000/api/public/cron/run`, enquanto o container `app` define `ENABLE_INTERNAL_CRON_SCHEDULER=false` para evitar disparos duplicados.
+  2. **Processo Único (Node.js Standalone / PM2 / Systemd):**
+     Ao executar apenas `npm start` (`node scripts/prod-server.mjs`), o servidor ativa automaticamente o agendador interno de produção após o `listen` (a menos que `ENABLE_INTERNAL_CRON_SCHEDULER=false` esteja definido). Alternativamente, pode-se rodar o worker em processo separado via `npm run cron:worker`.
+  3. **Agendador Externo (Crontab / Kubernetes CronJob):**
+     Caso se utilize um agendador externo de infraestrutura, defina `ENABLE_INTERNAL_CRON_SCHEDULER=false` e configure a chamada a cada minuto:
+     ```bash
+     curl -fsS -X POST "https://nps.petruz.com/api/public/cron/run" \
+       -H "x-cron-key: ${CRON_SECRET}" \
+       -H "Content-Type: application/json"
+     ```
+
+---
+
+## 5. Regras Operacionais do Petruz Conecta
+
+1. **Frentes preservadas:** o produto reúne NPS e relacionamento via WhatsApp. As rotinas de relacionamento não são ocultadas nem bloqueadas; cada tipo usa um modelo e um agendamento próprios.
+2. **Reenvio seguro de falhas:** o registro é reservado atomicamente (`failed` → `pending`) antes do reenvio manual ou automático. Se o provedor confirmar o envio e a gravação do status falhar, o registro permanece pendente e não volta a falha automaticamente, evitando uma duplicidade imediata. Esse estado precisa ser monitorado e reconciliado operacionalmente.
+3. **Consentimento explícito:** o campo SAP `U_RecebePesquisa`/`U_U_RecebePesquisa` precisa indicar aceite (`1`, `S`, `SIM`, `Y` ou `YES`). Campo vazio, nulo ou `0` bloqueia qualquer disparo automático, inclusive relacionamento.
+4. **Destinatários e dados:** campanhas pontuais exigem uma lista explícita de CardCodes SAP. Aniversário da empresa exige configurar o nome técnico do campo SAP `U_...` que contém a data. Aniversário do contato depende de uma data de nascimento disponível em `ContactEmployees`.
+5. **Trilha unificada:** `surveys` armazena o histórico de NPS e relacionamento, com categoria do disparo, agenda e data para permitir deduplicação, consulta e análise.
+6. **Validação antes de produção:** a implementação deve ser validada com os nomes reais dos campos SAP e templates aprovados na Zenvia, primeiro em homologação e com poucos destinatários autorizados.
+
+> A migration `20261117140000_relationship_campaigns.sql` cria a tabela histórica `relationship_campaigns`, mas o fluxo implementado usa `schedules` como origem das rotinas e `surveys` como histórico unificado. Antes de remover essa tabela, confirme se a migration já foi aplicada e se há dados em produção; a limpeza deve ser uma migration posterior de depreciação, nunca uma remoção local silenciosa.

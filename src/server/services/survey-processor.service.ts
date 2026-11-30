@@ -3,6 +3,7 @@ import {
   listClosedInvoices,
   getBusinessPartnerContact,
   pickPhone,
+  hasExplicitSurveyConsent,
 } from "@/integrations/sap/sap-client.server";
 import {
   sendWhatsAppText,
@@ -20,6 +21,8 @@ import {
   type Granularity,
 } from "@/core/utils/date.utils";
 import { validateAndFormatE164Mobile } from "@/core/utils/phone.utils";
+import { RelationshipProcessorService } from "./relationship-processor.service";
+import { getNormalizedCategory, isTemplateActive } from "@/features/templates/types";
 
 export class SurveyProcessorService {
   /**
@@ -53,7 +56,7 @@ export class SurveyProcessorService {
 
     const { data: schedules } = await supabaseAdmin
       .from("schedules")
-      .select("*, message_templates(id, body, zenvia_template_id)")
+      .select("*, message_templates(id, name, type, body, zenvia_template_id)")
       .eq("enabled", true);
 
     const summary: Array<{ schedule: string; sent: number; failed: number; error?: string }> = [];
@@ -87,16 +90,39 @@ export class SurveyProcessorService {
 
       const periodStr = (sch.period as string) || "day";
 
-      // Agendamentos de Relacionamento: bloqueados no servidor durante o piloto de NPS.
-      // NÃO atualiza last_run_at para não registrar uma execução que não ocorreu.
+      // Relacionamento usa as mesmas integrações e trilha de envio, com regras próprias por campanha.
       const isRelationshipSchedule =
         periodStr.startsWith("rel:") ||
         /\[(REATIVA|ANIVERS|PONTUAL)/i.test(sch.name || "");
 
       if (isRelationshipSchedule) {
-        console.warn(
-          `[SurveyProcessorService] Agendamento de relacionamento "${sch.name}" (${periodStr}) bloqueado no servidor (fora do escopo do piloto de NPS). last_run_at preservado.`,
-        );
+        try {
+          const relationshipResult = await RelationshipProcessorService.processSchedule(
+            sch as unknown as Parameters<typeof RelationshipProcessorService.processSchedule>[0],
+            currentEnv,
+            baseUrl,
+          );
+          if (!relationshipResult.error) {
+            const update = await supabaseAdmin
+              .from("schedules")
+              .update({
+                last_run_at: now.toISOString(),
+                ...(periodStr === "rel:one_off" ? { enabled: false } : {}),
+              })
+              .eq("id", sch.id);
+            if (update.error) {
+              relationshipResult.error = `Envios processados, mas não foi possível atualizar a agenda: ${update.error.message}`;
+            }
+          }
+          summary.push(relationshipResult);
+        } catch (error) {
+          summary.push({
+            schedule: sch.name,
+            sent: 0,
+            failed: 0,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
         continue;
       }
 
@@ -130,15 +156,23 @@ export class SurveyProcessorService {
         const { from, to } = resolveDateRange(periodStr as Granularity, todayStr);
         const invoices = await listClosedInvoices({ from, to });
         const tpl = (
-          sch as { message_templates?: { body: string; zenvia_template_id?: string | null } | null }
+          sch as {
+            message_templates?: {
+              id: string;
+              name: string;
+              type?: string | null;
+              body: string;
+              zenvia_template_id?: string | null;
+            } | null;
+          }
         ).message_templates;
 
-        if (!tpl) {
+        if (!tpl || !isTemplateActive(tpl) || getNormalizedCategory(tpl.type, tpl.name) !== "inicial") {
           summary.push({
             schedule: sch.name,
             sent: 0,
             failed: 0,
-            error: "Sem modelo de mensagem configurado",
+            error: "Modelo NPS ausente, inativo ou incompatível com este agendamento",
           });
           continue;
         }
@@ -172,12 +206,11 @@ export class SurveyProcessorService {
             continue;
           }
 
-          // 3. Regra de Consentimento do Cliente (LGPD / Opt-Out: U_RecebePesquisa = 0)
-          const recebePesquisa =
-            bp.U_RecebePesquisa != null ? String(bp.U_RecebePesquisa).trim() : "1";
-          if (recebePesquisa === "0") {
+          // 3. Regra Provisória de Consentimento do Piloto (U_RecebePesquisa preenchido com consentimento explícito; bloqueia vazio/nulo/0)
+          const consent = hasExplicitSurveyConsent(bp.U_RecebePesquisa);
+          if (!consent.allowed) {
             console.log(
-              `[SurveyProcessorService] [Opt-Out] Parceiro ${inv.CardCode} optou por não receber pesquisas (U_RecebePesquisa = 0). Ignorando envio para NFe ${docIdent}.`,
+              `[SurveyProcessorService] [Consentimento] Parceiro ${inv.CardCode} sem consentimento explícito (${consent.normalized}). Ignorando envio para NFe ${docIdent}.`,
             );
             continue;
           }
@@ -313,6 +346,9 @@ export class SurveyProcessorService {
             baseUrl,
           });
 
+          let sentMessageId: string | null = null;
+          let finalRendered = rendered;
+
           try {
             if (tpl.zenvia_template_id) {
               const res = await sendWhatsAppTemplate({
@@ -320,42 +356,64 @@ export class SurveyProcessorService {
                 templateId: tpl.zenvia_template_id,
                 fields: zenviaFields,
               });
-
-              await supabaseAdmin
-                .from("surveys")
-                .update({
-                  status: "sent",
-                  sent_at: new Date().toISOString(),
-                  zenvia_message_id: res.id,
-                })
-                .eq("id", row.id);
-
-              sent++;
+              sentMessageId = res.id;
             } else {
-              const finalRendered = renderTemplate(tpl.body, zenviaFields);
+              finalRendered = renderTemplate(tpl.body, zenviaFields);
               const res = await sendWhatsAppText({ to: phone, text: finalRendered });
-              await supabaseAdmin
-                .from("surveys")
-                .update({
-                  status: "sent",
-                  rendered_message: finalRendered,
-                  sent_at: new Date().toISOString(),
-                  zenvia_message_id: res.id,
-                })
-                .eq("id", row.id);
-
-              sent++;
+              sentMessageId = res.id;
             }
           } catch (wErr) {
             console.warn(`[SurveyProcessorService] WhatsApp falhou para NF ${docIdent}:`, wErr);
-            await supabaseAdmin
+            const { error: failUpdErr } = await supabaseAdmin
               .from("surveys")
               .update({
                 status: "failed",
                 error_message: wErr instanceof Error ? wErr.message : String(wErr),
               })
               .eq("id", row.id);
+            if (failUpdErr) {
+              console.error(
+                `[SurveyProcessorService] Erro ao registrar falha da pesquisa ${row.id}:`,
+                failUpdErr.message,
+              );
+            }
             failed++;
+            continue;
+          }
+
+          if (sentMessageId) {
+            const sentPayload = {
+              status: "sent",
+              rendered_message: finalRendered,
+              sent_at: new Date().toISOString(),
+              zenvia_message_id: sentMessageId,
+              error_message: null,
+            };
+
+            let { error: sentUpdErr } = await supabaseAdmin
+              .from("surveys")
+              .update(sentPayload)
+              .eq("id", row.id);
+
+            if (sentUpdErr) {
+              console.error(
+                `[SurveyProcessorService] Erro ao atualizar pesquisa ${row.id} para 'sent' (retentando):`,
+                sentUpdErr.message,
+              );
+              const retryUpd = await supabaseAdmin
+                .from("surveys")
+                .update(sentPayload)
+                .eq("id", row.id);
+              sentUpdErr = retryUpd.error;
+
+              if (sentUpdErr) {
+                console.error(
+                  `[CRITICAL][SurveyProcessorService] Pesquisa ${row.id} enviada na Zenvia (${sentMessageId}), mas update para 'sent' falhou. Mantida como 'pending' para evitar reenvio duplicado:`,
+                  sentUpdErr.message,
+                );
+              }
+            }
+            sent++;
           }
         }
 

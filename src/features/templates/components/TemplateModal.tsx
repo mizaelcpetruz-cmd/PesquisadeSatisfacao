@@ -233,7 +233,7 @@ export function TemplateModal({
               />
             </div>
 
-            {/* Finalidade Unificada: NPS e Relacionamento (Somente WhatsApp) */}
+            {/* Modelos para todas as frentes do Petruz Conecta */}
             <div className="space-y-1">
               <Label>Finalidade do Disparo (WhatsApp)</Label>
               <Select
@@ -250,20 +250,20 @@ export function TemplateModal({
                   <SelectItem value="intervalo">
                     🎯 NPS · Resposta Automática por Faixa de Notas
                   </SelectItem>
-                  <SelectItem value="reativacao">
-                    🔄 Relacionamento · Reativação de Clientes Inativos
-                  </SelectItem>
-                  <SelectItem value="aniversario_cliente">
-                    🎂 Relacionamento · Aniversário do Cliente (Contato SAP)
-                  </SelectItem>
-                  <SelectItem value="aniversario_empresa">
-                    🎉 Relacionamento · Aniversário da Empresa Parceira
-                  </SelectItem>
-                  <SelectItem value="pontual">
-                    💬 Relacionamento · Mensagem Pontual / Campanha
-                  </SelectItem>
                   <SelectItem value="sair">
                     🚪 Geral · Confirmação de Descadastro (SAIR / Opt-Out)
+                  </SelectItem>
+                  <SelectItem value="reativacao">
+                    🔄 Relacionamento · Reativação de clientes inativos
+                  </SelectItem>
+                  <SelectItem value="aniversario_cliente">
+                    🎂 Relacionamento · Aniversário do contato do cliente
+                  </SelectItem>
+                  <SelectItem value="aniversario_empresa">
+                    🎉 Relacionamento · Aniversário da empresa cliente
+                  </SelectItem>
+                  <SelectItem value="pontual">
+                    💬 Relacionamento · Campanha pontual
                   </SelectItem>
                 </SelectContent>
               </Select>

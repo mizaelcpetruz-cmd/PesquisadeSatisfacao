@@ -19,6 +19,7 @@ export interface AppSettingsData {
   inactivity_days_threshold: number;
   winback_cooldown_days: number;
   winback_min_historical_orders: number;
+  company_anniversary_field: string;
 }
 
 export interface SystemLogEntry {

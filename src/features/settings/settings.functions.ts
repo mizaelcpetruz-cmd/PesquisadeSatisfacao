@@ -63,6 +63,10 @@ export const getAppSettings = createServerFn({ method: "POST" })
           : typeof metaEntry?.winback_min_historical_orders === "number"
             ? metaEntry.winback_min_historical_orders
             : 1,
+      company_anniversary_field:
+        typeof rawRow.company_anniversary_field === "string"
+          ? rawRow.company_anniversary_field
+          : "",
     };
   });
 
@@ -80,6 +84,12 @@ const AppSettingsSchema = z.object({
   inactivity_days_threshold: z.number().int().min(15).max(730).default(120),
   winback_cooldown_days: z.number().int().min(1).max(365).default(30),
   winback_min_historical_orders: z.number().int().min(1).max(100).default(1),
+  company_anniversary_field: z
+    .string()
+    .trim()
+    .max(80)
+    .regex(/^$|^U_[A-Za-z0-9_]+$/, "Informe o campo SAP no formato U_SeuCampo")
+    .default(""),
 });
 
 export const saveAppSettings = createServerFn({ method: "POST" })
@@ -117,6 +127,7 @@ export const saveAppSettings = createServerFn({ method: "POST" })
       inactivity_days_threshold: data.inactivity_days_threshold,
       winback_cooldown_days: data.winback_cooldown_days,
       winback_min_historical_orders: data.winback_min_historical_orders,
+      company_anniversary_field: data.company_anniversary_field,
       updated_at: new Date().toISOString(),
     };
 
@@ -131,6 +142,7 @@ export const saveAppSettings = createServerFn({ method: "POST" })
       delete fullPayload.inactivity_days_threshold;
       delete fullPayload.winback_cooldown_days;
       delete fullPayload.winback_min_historical_orders;
+      delete fullPayload.company_anniversary_field;
       const retry = await supabaseAdmin
         .from("app_settings")
         .update(fullPayload as never)

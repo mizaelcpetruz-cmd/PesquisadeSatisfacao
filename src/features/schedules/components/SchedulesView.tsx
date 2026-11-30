@@ -92,8 +92,8 @@ export function SchedulesView() {
   const { data: templates = [] } = useQuery({
     queryKey: ["templates-min-list"],
     queryFn: async () => {
-      const { data } = await supabase.from("message_templates").select("id, name").order("name");
-      return (data ?? []) as Array<{ id: string; name: string }>;
+      const { data } = await supabase.from("message_templates").select("id, name, type").order("name");
+      return (data ?? []) as Array<{ id: string; name: string; type?: string | null }>;
     },
   });
 
@@ -122,6 +122,7 @@ export function SchedulesView() {
       period: string;
       templateId: string;
       runTime: string;
+      audienceCardCodes?: string[];
     }) => {
       return createSchFn({ data });
     },
@@ -179,25 +180,39 @@ export function SchedulesView() {
     }
   };
 
-  // During the NPS Pilot, hide unimplemented relationship schedules from the active list
   const npsSchedules = schedules.filter((sch) => !isRelationshipScheduleItem(sch));
-  const filteredSchedules = npsSchedules;
+  const relationshipSchedules = schedules.filter(isRelationshipScheduleItem);
+  const filteredSchedules =
+    filterTab === "nps"
+      ? npsSchedules
+      : filterTab === "relacionamento"
+        ? relationshipSchedules
+        : schedules;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Agendamentos Automáticos (NPS)</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Agendamentos Automáticos WhatsApp</h1>
           <p className="text-sm text-muted-foreground">
-            Gerencie as rotinas automáticas de disparo de Pesquisas de Satisfação (NPS) via WhatsApp
-            para notas faturadas no SAP.
+            Gerencie NPS pós-venda, reativação, aniversários e campanhas WhatsApp usando dados do SAP.
           </p>
         </div>
         <Button onClick={() => setModalOpen(true)} className="h-9 gap-1.5 font-medium shadow-sm">
           <Plus className="size-4" />
-          Novo Agendamento NPS
+          Novo Agendamento WhatsApp
         </Button>
       </div>
+
+      <Tabs value={filterTab} onValueChange={(value) => setFilterTab(value as typeof filterTab)}>
+        <TabsList>
+          <TabsTrigger value="all">Todos ({schedules.length})</TabsTrigger>
+          <TabsTrigger value="nps">NPS ({npsSchedules.length})</TabsTrigger>
+          <TabsTrigger value="relacionamento">
+            Relacionamento ({relationshipSchedules.length})
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
 
       {isLoading ? (
         <div className="flex flex-col items-center justify-center min-h-[300px] gap-3">

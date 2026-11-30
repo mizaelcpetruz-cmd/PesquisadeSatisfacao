@@ -33,6 +33,7 @@ export type Database = {
           custom_subgroups: unknown;
           email_template_subject: string | null;
           email_template_body: string | null;
+          company_anniversary_field: string;
           smtp_host: string | null;
           smtp_port: number | null;
           smtp_user: string | null;
@@ -63,6 +64,7 @@ export type Database = {
           custom_subgroups?: unknown;
           email_template_subject?: string | null;
           email_template_body?: string | null;
+          company_anniversary_field?: string;
           smtp_host?: string | null;
           smtp_port?: number | null;
           smtp_user?: string | null;
@@ -93,6 +95,7 @@ export type Database = {
           custom_subgroups?: unknown;
           email_template_subject?: string | null;
           email_template_body?: string | null;
+          company_anniversary_field?: string;
           smtp_host?: string | null;
           smtp_port?: number | null;
           smtp_user?: string | null;
@@ -181,6 +184,7 @@ export type Database = {
           period: string;
           run_time: string;
           template_id: string | null;
+          audience_card_codes: string[];
           updated_at: string;
         };
         Insert: {
@@ -193,6 +197,7 @@ export type Database = {
           period?: string;
           run_time?: string;
           template_id?: string | null;
+          audience_card_codes?: string[];
           updated_at?: string;
         };
         Update: {
@@ -205,6 +210,7 @@ export type Database = {
           period?: string;
           run_time?: string;
           template_id?: string | null;
+          audience_card_codes?: string[];
           updated_at?: string;
         };
         Relationships: [
@@ -303,6 +309,9 @@ export type Database = {
           card_code: string;
           card_name: string | null;
           comment: string | null;
+          dispatch_category: string;
+          dispatch_date: string | null;
+          schedule_id: string | null;
           contact_name: string | null;
           created_at: string;
           created_by: string | null;
@@ -313,7 +322,7 @@ export type Database = {
           invoice_total: number | null;
           phone: string;
           rendered_message: string | null;
-          sap_doc_entry: number;
+          sap_doc_entry: number | null;
           sap_doc_num: number | null;
           salesperson_name: string | null;
           bpl_name: string | null;
@@ -331,6 +340,9 @@ export type Database = {
           card_code: string;
           card_name?: string | null;
           comment?: string | null;
+          dispatch_category?: string;
+          dispatch_date?: string | null;
+          schedule_id?: string | null;
           contact_name?: string | null;
           created_at?: string;
           created_by?: string | null;
@@ -341,7 +353,7 @@ export type Database = {
           invoice_total?: number | null;
           phone: string;
           rendered_message?: string | null;
-          sap_doc_entry: number;
+          sap_doc_entry?: number | null;
           sap_doc_num?: number | null;
           salesperson_name?: string | null;
           bpl_name?: string | null;
@@ -359,6 +371,9 @@ export type Database = {
           card_code?: string;
           card_name?: string | null;
           comment?: string | null;
+          dispatch_category?: string;
+          dispatch_date?: string | null;
+          schedule_id?: string | null;
           contact_name?: string | null;
           created_at?: string;
           created_by?: string | null;
@@ -369,7 +384,7 @@ export type Database = {
           invoice_total?: number | null;
           phone?: string;
           rendered_message?: string | null;
-          sap_doc_entry?: number;
+          sap_doc_entry?: number | null;
           sap_doc_num?: number | null;
           salesperson_name?: string | null;
           bpl_name?: string | null;

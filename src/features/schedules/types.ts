@@ -6,6 +6,7 @@ export interface ScheduleItem {
   run_time: string;
   enabled: boolean;
   last_run_at: string | null;
+  audience_card_codes?: string[];
   created_at: string;
   message_templates?: {
     id: string;

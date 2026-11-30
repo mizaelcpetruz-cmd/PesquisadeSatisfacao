@@ -40,7 +40,9 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
 import { withSecurityHeaders, withHtmlNonceAndSecurityHeaders } from "./core/security/http-safety";
 import { getServerEnv } from "./core/config/env.server";
 
-if (process.env.NODE_ENV === "production") {
+const runtimeNodeEnv = process.env["NODE_ENV"] || "development";
+
+if (runtimeNodeEnv === "production") {
   // Fail-fast at server startup if any required secret or APP_URL is missing or low-entropy
   getServerEnv();
 }
@@ -64,32 +66,3 @@ export default {
     }
   },
 };
-
-// Start a background loop to trigger the cron locally in development
-if (process.env.NODE_ENV === "development") {
-  console.log("[Scheduler] Initializing local development background runner...");
-  setInterval(async () => {
-    try {
-      const key = process.env.CRON_SECRET;
-      if (!key) return;
-      const port = process.env.PORT || 8080;
-      const url = `http://localhost:${port}/api/public/cron/run`;
-
-      const res = await fetch(url, {
-        method: "POST",
-        headers: {
-          "x-cron-key": key,
-          "Content-Type": "application/json",
-        },
-      });
-      if (res.ok) {
-        const body = await res.json().catch(() => ({}));
-        if (body.summary && body.summary.length > 0) {
-          console.log("[Scheduler] Dev background run completed:", body.summary);
-        }
-      }
-    } catch (e) {
-      // ignore network errors if server is not fully up yet
-    }
-  }, 60 * 1000); // Check every minute
-}

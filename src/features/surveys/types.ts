@@ -1,7 +1,7 @@
 export interface SurveyRecord {
   id: string;
   created_at: string;
-  sap_doc_entry: number;
+  sap_doc_entry: number | null;
   sap_doc_num: number | null;
   card_code: string | null;
   card_name: string | null;
@@ -18,6 +18,7 @@ export interface SurveyRecord {
   bpl_id?: number | null;
   bpl_name?: string | null;
   environment: "test" | "production";
+  dispatch_category?: SurveyDispatchCategory | null;
   sent_at: string | null;
   answered_at: string | null;
   retry_count?: number;
@@ -32,6 +33,14 @@ export interface SurveyRecord {
 export type SurveyDispatchCategory = "nps" | "winback" | "birthday" | "campaigns";
 
 export function getSurveyDispatchCategory(s: SurveyRecord): SurveyDispatchCategory {
+  if (
+    s.dispatch_category === "winback" ||
+    s.dispatch_category === "birthday" ||
+    s.dispatch_category === "campaigns" ||
+    s.dispatch_category === "nps"
+  ) {
+    return s.dispatch_category;
+  }
   const tplName = (s.message_templates?.name || "").toLowerCase();
   const tplType = (s.message_templates?.type || "").toLowerCase();
   const combined = `${tplName} ${(s.rendered_message || "").toLowerCase()}`;

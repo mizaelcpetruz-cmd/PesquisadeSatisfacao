@@ -12,6 +12,7 @@ import type {
 interface RawSurveyRow {
   id: string;
   status: string;
+  dispatch_category?: string | null;
   score: number | null;
   comment: string | null;
   sent_at: string | null;
@@ -19,7 +20,7 @@ interface RawSurveyRow {
   created_at: string;
   card_code: string;
   card_name: string | null;
-  sap_doc_entry: number;
+  sap_doc_entry: number | null;
   sap_doc_num: number | null;
   invoice_date: string | null;
   invoice_total: number | null;
@@ -40,6 +41,9 @@ interface PurchaseEvent {
 }
 
 function classifySurveyCategory(s: RawSurveyRow): DashboardCategoryKey {
+  if (s.dispatch_category === "winback") return "winback";
+  if (s.dispatch_category === "birthday") return "birthday";
+  if (s.dispatch_category === "campaigns") return "campaigns";
   const tplName = s.message_templates?.name || "";
   const tplType = s.message_templates?.type || "";
   const cat = getNormalizedCategory(tplType, tplName);
@@ -104,7 +108,7 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
       const { data: chunk, error } = await supabase
         .from("surveys")
         .select(
-          "id, status, score, comment, sent_at, answered_at, created_at, card_code, card_name, sap_doc_entry, sap_doc_num, invoice_date, invoice_total, rendered_message, message_templates(id, name, type)",
+          "id, status, dispatch_category, score, comment, sent_at, answered_at, created_at, card_code, card_name, sap_doc_entry, sap_doc_num, invoice_date, invoice_total, rendered_message, message_templates(id, name, type)",
         )
         .eq("environment", currentEnv)
         .range(page * pageSize, (page + 1) * pageSize - 1);

@@ -1,7 +1,7 @@
 {
-  "name": "pesquisa-satisfacao-petruz",
+  "name": "petruz-conecta",
   "version": "1.0.0",
-  "description": "Sistema de Gestão e Automação de Pesquisas de Satisfação NPS integrada com SAP e Zenvia",
+  "description": "Plataforma Petruz de disparos WhatsApp com SAP: NPS e campanhas de relacionamento",
   "private": true,
   "sideEffects": false,
   "type": "module",
@@ -10,7 +10,9 @@
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
-    "start": "vite preview --host 0.0.0.0 --port 4046",
+    "start": "node scripts/prod-server.mjs",
+    "cron:worker": "node scripts/cron-scheduler.mjs",
+    "test": "node --import ./tests/register-alias.mjs --experimental-strip-types --test tests/pilot-scope.test.ts",
     "lint": "eslint .",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit"

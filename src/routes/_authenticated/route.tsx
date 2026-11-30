@@ -75,6 +75,7 @@ const NAV_NPS: NavItem[] = [
 ];
 
 const NAV_DISPATCH: NavItem[] = [
+  { to: "/relacionamento", label: "Relacionamento SAP", icon: HeartHandshake },
   { to: "/templates", label: "Modelos de Mensagens", icon: MessageSquare },
   { to: "/agendamentos", label: "Agendamentos", icon: CalendarClock },
 ];

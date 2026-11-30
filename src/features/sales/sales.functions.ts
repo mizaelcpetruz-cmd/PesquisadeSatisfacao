@@ -8,6 +8,7 @@ import {
   clearBpContactCache,
   pickPhone,
   pickEmail,
+  hasExplicitSurveyConsent,
 } from "@/integrations/sap/sap-client.server";
 import { formatInvoiceDateUTC } from "@/core/utils/date.utils";
 import type { InvoiceListItem, SaleRow } from "@/integrations/sap/sap.types";
@@ -73,6 +74,7 @@ export const fetchClosedSales = createServerFn({ method: "POST" })
         )
         .eq("status", "failed")
         .eq("environment", currentEnv)
+        .not("sap_doc_entry", "is", null)
         .order("created_at", { ascending: false })
         .limit(300);
 
@@ -81,10 +83,14 @@ export const fetchClosedSales = createServerFn({ method: "POST" })
       }
 
       // Group by sap_doc_entry to keep the latest attempt per document
-      const uniqueByDocEntry = new Map<number, (typeof failedSurveys)[0]>();
+      const uniqueByDocEntry = new Map<
+        number,
+        Omit<(typeof failedSurveys)[0], "sap_doc_entry"> & { sap_doc_entry: number }
+      >();
       for (const s of failedSurveys) {
+        if (s.sap_doc_entry === null) continue;
         if (!uniqueByDocEntry.has(s.sap_doc_entry)) {
-          uniqueByDocEntry.set(s.sap_doc_entry, s);
+          uniqueByDocEntry.set(s.sap_doc_entry, s as Omit<typeof s, "sap_doc_entry"> & { sap_doc_entry: number });
         }
       }
 
@@ -113,7 +119,7 @@ export const fetchClosedSales = createServerFn({ method: "POST" })
           salespersonName: s.salesperson_name ?? null,
           bplId: (s as { bpl_id?: number }).bpl_id ?? null,
           bplName: (s as { bpl_name?: string }).bpl_name ?? null,
-          recebePesquisa: bp?.U_RecebePesquisa ?? "1",
+          recebePesquisa: hasExplicitSurveyConsent(bp?.U_RecebePesquisa).allowed ? "1" : "0",
         };
       });
     }
@@ -172,7 +178,7 @@ export const fetchClosedSales = createServerFn({ method: "POST" })
         salespersonName: inv.SalesPerson?.SalesEmployeeName ?? null,
         bplId,
         bplName,
-        recebePesquisa: bp?.U_RecebePesquisa ?? "1",
+        recebePesquisa: hasExplicitSurveyConsent(bp?.U_RecebePesquisa).allowed ? "1" : "0",
         surveyStatus: surveyStatusMap.get(inv.DocEntry) || null,
       };
     });
@@ -201,6 +207,6 @@ export const refreshSingleContact = createServerFn({ method: "POST" })
       phone: pickPhone(bp),
       contactName: bp?.ContactPerson ?? bp?.CardName ?? null,
       email: pickEmail(bp),
-      recebePesquisa: bp?.U_RecebePesquisa ?? "1",
+      recebePesquisa: hasExplicitSurveyConsent(bp?.U_RecebePesquisa).allowed ? "1" : "0",
     };
   });

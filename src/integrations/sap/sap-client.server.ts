@@ -132,6 +132,71 @@ export async function slFetch(path: string, options: RequestInit = {}): Promise<
 }
 
 /**
+ * Shared consent rule for all Petruz Conecta outbound campaigns:
+ * Blocks sending when U_RecebePesquisa is null, undefined, empty, or "0"/"N".
+ * Only allows sending when U_RecebePesquisa is explicitly filled with an affirmative value ("1", 1, "S", "SIM", "Y", "YES", "TRUE").
+ */
+export function hasExplicitSurveyConsent(value: unknown): {
+  allowed: boolean;
+  isEmpty: boolean;
+  normalized: string;
+  reason?: string;
+} {
+  if (value === null || value === undefined) {
+    return {
+      allowed: false,
+      isEmpty: true,
+      normalized: "NULL",
+      reason:
+        "Envio bloqueado: consentimento (U_RecebePesquisa) está nulo/vazio no SAP.",
+    };
+  }
+
+  const str = String(value).trim();
+  if (str === "") {
+    return {
+      allowed: false,
+      isEmpty: true,
+      normalized: "EMPTY",
+      reason:
+        "Envio bloqueado: consentimento (U_RecebePesquisa) está vazio no SAP.",
+    };
+  }
+
+  const upper = str.toUpperCase();
+  if (upper === "0" || upper === "N" || upper === "NAO" || upper === "NÃO" || upper === "FALSE") {
+    return {
+      allowed: false,
+      isEmpty: false,
+      normalized: "0",
+      reason: "Cliente optou por não receber pesquisas (U_RecebePesquisa = 0 no SAP).",
+    };
+  }
+
+  if (
+    upper === "1" ||
+    upper === "S" ||
+    upper === "SIM" ||
+    upper === "Y" ||
+    upper === "YES" ||
+    upper === "TRUE"
+  ) {
+    return {
+      allowed: true,
+      isEmpty: false,
+      normalized: "1",
+    };
+  }
+
+  return {
+    allowed: false,
+    isEmpty: false,
+    normalized: upper,
+    reason: `Envio bloqueado: valor de U_RecebePesquisa ("${str}") não confirma consentimento explícito.`,
+  };
+}
+
+/**
  * Checks if the document lines represent a valid commercial sale to customer
  * and discards administrative operations (transfer, sample, repair, purchase return, simple delivery).
  */
@@ -274,6 +339,7 @@ export async function fetchReturnedInvoiceDocEntries(fromDate?: string): Promise
 export async function listClosedInvoices(opts: {
   from: string; // YYYY-MM-DD
   to: string; // YYYY-MM-DD
+  maxRecords?: number;
 }): Promise<InvoiceListItem[]> {
   const baseSelect = [
     "DocEntry",
@@ -337,8 +403,20 @@ export async function listClosedInvoices(opts: {
 
     const body = (await res.json()) as { value: InvoiceListItem[]; "odata.nextLink"?: string };
     rawInvoices.push(...(body.value ?? []));
-    url = body["odata.nextLink"] ? `/${body["odata.nextLink"]}` : null;
-    if (rawInvoices.length > 2000) break; // safety cap
+    const nextLink = body["odata.nextLink"];
+    if (rawInvoices.length > (opts.maxRecords ?? 2000) && nextLink) {
+      throw new Error(
+        `Consulta SAP excedeu o limite de ${opts.maxRecords ?? 2000} notas; resultado incompleto bloqueado para evitar elegibilidade incorreta.`,
+      );
+    }
+    if (!nextLink) {
+      url = null;
+    } else if (/^https?:\/\//i.test(nextLink)) {
+      const parsed = new URL(nextLink);
+      url = `${parsed.pathname}${parsed.search}`;
+    } else {
+      url = `/${nextLink.replace(/^\/+/, "")}`;
+    }
   }
 
   // Fetch Credit Notes (RIN1) and SalesPersons concurrently
@@ -506,13 +584,13 @@ export async function getBusinessPartnerContact(
     }
   }
 
-  // 1. Try querying with U_Subgrupo and U_RecebePesquisa
-  let path = `/BusinessPartners('${encodeURIComponent(cardCode)}')?$select=CardCode,CardName,Phone1,Phone2,Cellular,EmailAddress,ContactPerson,ContactEmployees,GroupCode,U_Subgrupo,U_RecebePesquisa`;
+  // 1. Try querying with U_Subgrupo and U_U_RecebePesquisa (SAP B1 prefixes UDF 'U_RecebePesquisa' as 'U_U_RecebePesquisa')
+  let path = `/BusinessPartners('${encodeURIComponent(cardCode)}')?$select=CardCode,CardName,Phone1,Phone2,Cellular,EmailAddress,ContactPerson,ContactEmployees,GroupCode,U_Subgrupo,U_U_RecebePesquisa`;
   let res = await slFetch(path);
 
-  // 2. If 400 (e.g. U_Subgrupo not configured), try with U_RecebePesquisa only
+  // 2. Fallback to U_RecebePesquisa in case the UDF is named without double prefix in another environment
   if (!res.ok && res.status === 400) {
-    path = `/BusinessPartners('${encodeURIComponent(cardCode)}')?$select=CardCode,CardName,Phone1,Phone2,Cellular,EmailAddress,ContactPerson,ContactEmployees,GroupCode,U_RecebePesquisa`;
+    path = `/BusinessPartners('${encodeURIComponent(cardCode)}')?$select=CardCode,CardName,Phone1,Phone2,Cellular,EmailAddress,ContactPerson,ContactEmployees,GroupCode,U_Subgrupo,U_RecebePesquisa`;
     res = await slFetch(path);
   }
 
@@ -531,13 +609,90 @@ export async function getBusinessPartnerContact(
     throw new Error(`SAP BP falhou (${res.status}): ${text.slice(0, 300)}`);
   }
 
-  const data = (await res.json()) as ContactInfo;
+  const rawData = (await res.json()) as ContactInfo & { U_U_RecebePesquisa?: string | number | null };
+  const data: ContactInfo = {
+    ...rawData,
+    U_RecebePesquisa:
+      rawData.U_RecebePesquisa !== undefined
+        ? rawData.U_RecebePesquisa
+        : (rawData.U_U_RecebePesquisa ?? null),
+  };
   bpContactCache.set(cardCode, { data, expiresAt: now + BP_CACHE_TTL_MS });
   return data;
 }
 
+/** Lists SAP customer partners with the contact and opt-in fields used by relationship dispatches. */
+export async function listBusinessPartnerContacts(
+  companyAnniversaryField = "",
+): Promise<ContactInfo[]> {
+  const customField = companyAnniversaryField.trim();
+  if (customField && !/^U_[A-Za-z0-9_]+$/.test(customField)) {
+    throw new Error("Campo de aniversário SAP inválido. Use o nome técnico iniciado por U_.");
+  }
+
+  const selectFields = [
+    "CardCode",
+    "CardName",
+    "Phone1",
+    "Phone2",
+    "Cellular",
+    "EmailAddress",
+    "ContactPerson",
+    "ContactEmployees",
+    "GroupCode",
+    "U_Subgrupo",
+    "U_U_RecebePesquisa",
+  ];
+  if (customField && !selectFields.includes(customField)) selectFields.push(customField);
+
+  const filter = encodeURIComponent("CardType eq 'cCustomer'");
+  let url: string | null =
+    `/BusinessPartners?$select=${selectFields.join(",")}&$filter=${filter}&$orderby=CardCode&$top=200`;
+  const partners: ContactInfo[] = [];
+  const maxPartners = 10000;
+
+  while (url) {
+    const response = await slFetch(url);
+    if (!response.ok) {
+      const details = (await response.text().catch(() => "")).slice(0, 300);
+      throw new Error(`SAP /BusinessPartners falhou (${response.status}): ${details}`);
+    }
+
+    const body = (await response.json()) as {
+      value?: Array<ContactInfo & { U_U_RecebePesquisa?: string | number | null }>;
+      "odata.nextLink"?: string;
+    };
+    for (const partner of body.value ?? []) {
+      partners.push({
+        ...partner,
+        U_RecebePesquisa:
+          partner.U_RecebePesquisa !== undefined
+            ? partner.U_RecebePesquisa
+            : (partner.U_U_RecebePesquisa ?? null),
+      });
+    }
+
+    const nextLink = body["odata.nextLink"];
+    if (partners.length > maxPartners && nextLink) {
+      throw new Error(
+        `Consulta SAP excedeu o limite seguro de ${maxPartners} clientes; rotina interrompida sem disparar mensagens.`,
+      );
+    }
+    if (!nextLink) {
+      url = null;
+    } else if (/^https?:\/\//i.test(nextLink)) {
+      const parsed = new URL(nextLink);
+      url = `${parsed.pathname}${parsed.search}`;
+    } else {
+      url = `/${nextLink.replace(/^\/+/, "")}`;
+    }
+  }
+
+  return partners;
+}
+
 /**
- * Updates U_RecebePesquisa flag on BusinessPartner in SAP Service Layer.
+ * Updates U_RecebePesquisa / U_U_RecebePesquisa flag on BusinessPartner in SAP Service Layer.
  * Sets "0" (Não) when optOut=true, or "1" (Sim) when optOut=false.
  */
 export async function updateBusinessPartnerOptOut(
@@ -547,15 +702,27 @@ export async function updateBusinessPartnerOptOut(
   try {
     const val = optOut ? "0" : "1";
     const path = `/BusinessPartners('${encodeURIComponent(cardCode)}')`;
-    const res = await slFetch(path, {
+    let res = await slFetch(path, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        U_RecebePesquisa: val,
+        U_U_RecebePesquisa: val,
       }),
     });
+
+    if (!res.ok && res.status === 400) {
+      res = await slFetch(path, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          U_RecebePesquisa: val,
+        }),
+      });
+    }
 
     if (!res.ok) {
       const errText = await res.text();

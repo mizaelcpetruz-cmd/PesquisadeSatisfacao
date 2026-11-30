@@ -18,6 +18,7 @@ import {
   formatInvoiceDateUTC,
 } from "@/core/utils/date.utils";
 import { getSafeBaseUrl } from "@/core/config/env.server";
+import { getNormalizedCategory, isTemplateActive } from "@/features/templates/types";
 
 // In-flight concurrency lock to prevent overlapping dispatches per user (Item 20)
 const activeDispatchers = new Set<string>();
@@ -94,10 +95,13 @@ export const sendSurveys = createServerFn({ method: "POST" })
 
       const { data: template, error: tErr } = await supabaseAdmin
         .from("message_templates")
-        .select("id, body, zenvia_template_id")
+        .select("id, name, type, body, zenvia_template_id")
         .eq("id", data.templateId)
         .maybeSingle();
       if (tErr || !template) throw new Error("Modelo de mensagem não encontrado.");
+      if (!isTemplateActive(template) || getNormalizedCategory(template.type, template.name) !== "inicial") {
+        throw new Error("O envio de NPS exige um modelo ativo da categoria Pesquisa Inicial.");
+      }
 
       const { data: settings } = await supabaseAdmin
         .from("app_settings")
@@ -218,14 +222,18 @@ export const sendSurveys = createServerFn({ method: "POST" })
           continue;
         }
 
-        // Verificação estrita de Opt-Out na fonte oficial (U_RecebePesquisa no SAP)
-        if (bp.U_RecebePesquisa === "0" || bp.U_RecebePesquisa === 0) {
+        // Verificação estrita de Consentimento na fonte oficial (Regra Provisória do Piloto: bloqueia vazio, nulo ou "0")
+        const { hasExplicitSurveyConsent } = await import("@/integrations/sap/sap-client.server");
+        const consent = hasExplicitSurveyConsent(bp.U_RecebePesquisa);
+        if (!consent.allowed) {
           results.push({
             docEntry: sale.docEntry,
             docNum,
             ok: false,
             status: "opt_out",
-            error: "Cliente optou por não receber pesquisas (U_RecebePesquisa = 0 no SAP).",
+            error:
+              consent.reason ||
+              "Envio bloqueado: cliente sem consentimento explícito (U_RecebePesquisa) no SAP.",
           });
           continue;
         }
@@ -394,15 +402,36 @@ export const sendSurveys = createServerFn({ method: "POST" })
         }
 
         if (dispatchSuccess) {
-          await supabaseAdmin
+          const sentPayload = {
+            status: "sent",
+            zenvia_message_id: zenviaMessageId,
+            sent_at: new Date().toISOString(),
+            error_message: null,
+          };
+
+          let { error: sentUpdErr } = await supabaseAdmin
             .from("surveys")
-            .update({
-              status: "sent",
-              zenvia_message_id: zenviaMessageId,
-              sent_at: new Date().toISOString(),
-              error_message: null,
-            })
+            .update(sentPayload)
             .eq("id", surveyId);
+
+          if (sentUpdErr) {
+            console.error(
+              `[sendSurveys] Erro ao atualizar pesquisa ${surveyId} para 'sent' após envio (retentando):`,
+              sentUpdErr.message,
+            );
+            const retryUpd = await supabaseAdmin
+              .from("surveys")
+              .update(sentPayload)
+              .eq("id", surveyId);
+            sentUpdErr = retryUpd.error;
+
+            if (sentUpdErr) {
+              console.error(
+                `[CRITICAL][sendSurveys] Pesquisa ${surveyId} enviada na Zenvia (${zenviaMessageId}), mas update para 'sent' falhou. Mantida como 'pending' para evitar reenvio duplicado:`,
+                sentUpdErr.message,
+              );
+            }
+          }
 
           results.push({
             docEntry: sale.docEntry,
@@ -411,13 +440,20 @@ export const sendSurveys = createServerFn({ method: "POST" })
             status: "sent",
           });
         } else {
-          await supabaseAdmin
+          const { error: failUpdErr } = await supabaseAdmin
             .from("surveys")
             .update({
               status: "failed",
               error_message: lastError,
             })
             .eq("id", surveyId);
+
+          if (failUpdErr) {
+            console.error(
+              `[sendSurveys] Erro ao registrar status 'failed' para pesquisa ${surveyId}:`,
+              failUpdErr.message,
+            );
+          }
 
           results.push({
             docEntry: sale.docEntry,
@@ -513,20 +549,93 @@ export const resendSurvey = createServerFn({ method: "POST" })
       throw new Error("Esta pesquisa já foi respondida e não pode ser reenviada.");
     }
 
-    // Fetch fresh BP contact directly from SAP (fail-closed)
-    const { getBusinessPartnerContact, pickPhone } =
-      await import("@/integrations/sap/sap-client.server");
-    const bp = await getBusinessPartnerContact(survey.card_code, true);
-
-    if (!bp) {
+    if (survey.status !== "failed") {
       throw new Error(
-        "Parceiro de negócios não confirmado no SAP. Impossível validar opt-out e contato oficial.",
+        "Esta pesquisa já foi enviada ou está em processamento por outra operação.",
       );
     }
 
-    // Check opt-out
-    if (bp.U_RecebePesquisa === "0" || bp.U_RecebePesquisa === 0) {
-      throw new Error("Cliente optou por não receber pesquisas de satisfação (Opt-Out no SAP).");
+    // 1. Reserva atômica antes do reenvio: muda status de 'failed' para 'pending'
+    // Impede que o cron ou outro operador reenvie o mesmo registro simultaneamente.
+    const { data: reservedRow, error: reserveErr } = await supabaseAdmin
+      .from("surveys")
+      .update({
+        status: "pending",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", survey.id)
+      .eq("status", "failed")
+      .select("id")
+      .maybeSingle();
+
+    if (reserveErr) {
+      if (reserveErr.code === "23505" || reserveErr.message.includes("duplicate")) {
+        throw new Error(
+          "Já existe outra pesquisa ativa para esta Nota Fiscal e ambiente. Reenvio bloqueado para evitar duplicidade.",
+        );
+      }
+      throw new Error(`Falha ao reservar pesquisa para reenvio: ${reserveErr.message}`);
+    }
+
+    if (!reservedRow) {
+      throw new Error(
+        "Esta pesquisa já está sendo processada por outra rotina de envio. Aguarde a conclusão.",
+      );
+    }
+
+    const revertToFailed = async (errorMessage: string, phoneToSave?: string) => {
+      const payload: {
+        status: string;
+        error_message: string;
+        updated_at: string;
+        phone?: string;
+      } = {
+        status: "failed",
+        error_message: errorMessage,
+        updated_at: new Date().toISOString(),
+      };
+      if (phoneToSave !== undefined) {
+        payload.phone = phoneToSave;
+      }
+      const { error: revErr } = await supabaseAdmin
+        .from("surveys")
+        .update(payload)
+        .eq("id", survey.id);
+      if (revErr) {
+        console.error(
+          `[resendSurvey] Erro ao reverter pesquisa ${survey.id} para 'failed':`,
+          revErr.message,
+        );
+      }
+    };
+
+    // Fetch fresh BP contact directly from SAP (fail-closed)
+    const { getBusinessPartnerContact, pickPhone, hasExplicitSurveyConsent } =
+      await import("@/integrations/sap/sap-client.server");
+    let bp: Awaited<ReturnType<typeof getBusinessPartnerContact>> = null;
+    try {
+      bp = await getBusinessPartnerContact(survey.card_code, true);
+    } catch (bpErr) {
+      const msg = bpErr instanceof Error ? bpErr.message : String(bpErr);
+      await revertToFailed(`Falha ao consultar Parceiro no SAP: ${msg}`);
+      throw new Error(`Falha ao consultar Parceiro no SAP: ${msg}`);
+    }
+
+    if (!bp) {
+      const msg =
+        "Parceiro de negócios não confirmado no SAP. Impossível validar opt-out e contato oficial.";
+      await revertToFailed(msg);
+      throw new Error(msg);
+    }
+
+    // Check provisional explicit consent rule (blocks null, empty, or "0")
+    const consent = hasExplicitSurveyConsent(bp.U_RecebePesquisa);
+    if (!consent.allowed) {
+      const msg =
+        consent.reason ||
+        "Envio bloqueado: cliente sem consentimento explícito (U_RecebePesquisa) no SAP.";
+      await revertToFailed(msg);
+      throw new Error(msg);
     }
 
     const freshPhone = pickPhone(bp);
@@ -535,20 +644,20 @@ export const resendSurvey = createServerFn({ method: "POST" })
     if (!phoneValidation.valid || !phoneValidation.e164) {
       const errorDesc =
         phoneValidation.error || "Cliente continua sem telefone celular / WhatsApp válido no SAP.";
-      await supabaseAdmin
-        .from("surveys")
-        .update({
-          phone: freshPhone || "NÃO ENCONTRADO",
-          error_message: `Telefone Inválido para NFe ${survey.sap_doc_num}: ${errorDesc}`,
-        })
-        .eq("id", survey.id);
+      await revertToFailed(
+        `Telefone Inválido para NFe ${survey.sap_doc_num}: ${errorDesc}`,
+        freshPhone || "NÃO ENCONTRADO",
+      );
       throw new Error(errorDesc);
     }
 
     const recipientPhone = phoneValidation.e164;
 
     const template = survey.message_templates;
-    if (!template) throw new Error("Modelo de mensagem associado não encontrado.");
+    if (!template) {
+      await revertToFailed("Modelo de mensagem associado não encontrado.");
+      throw new Error("Modelo de mensagem associado não encontrado.");
+    }
 
     const baseUrl = getSafeBaseUrl(getRequest());
 
@@ -564,6 +673,7 @@ export const resendSurvey = createServerFn({ method: "POST" })
 
     const rendered = renderTemplate(template.body, templateVars);
 
+    let sentMessageId: string | null = null;
     try {
       if (template.zenvia_template_id) {
         const res = await sendWhatsAppTemplate({
@@ -571,56 +681,71 @@ export const resendSurvey = createServerFn({ method: "POST" })
           templateId: template.zenvia_template_id,
           fields: templateVars,
         });
-
-        await supabaseAdmin
-          .from("surveys")
-          .update({
-            status: "sent",
-            phone: recipientPhone,
-            sent_at: new Date().toISOString(),
-            zenvia_message_id: res.id,
-            rendered_message: rendered,
-            error_message: null,
-          })
-          .eq("id", survey.id);
+        sentMessageId = res.id;
       } else {
         const res = await sendWhatsAppText({
           to: recipientPhone,
           text: rendered,
         });
-
-        await supabaseAdmin
-          .from("surveys")
-          .update({
-            status: "sent",
-            phone: recipientPhone,
-            sent_at: new Date().toISOString(),
-            zenvia_message_id: res.id,
-            rendered_message: rendered,
-            error_message: null,
-          })
-          .eq("id", survey.id);
+        sentMessageId = res.id;
       }
-
-      // Propaga o telefone atualizado para todas as demais pesquisas deste mesmo cliente
-      await supabaseAdmin
-        .from("surveys")
-        .update({ phone: recipientPhone })
-        .eq("card_code", survey.card_code)
-        .neq("id", survey.id);
-
-      return { ok: true, phone: recipientPhone };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      await supabaseAdmin
-        .from("surveys")
-        .update({
-          phone: recipientPhone,
-          error_message: msg,
-        })
-        .eq("id", survey.id);
+      await revertToFailed(msg, recipientPhone);
       throw new Error(msg);
     }
+
+    // Zenvia message was sent! Update status to 'sent' and verify DB update result.
+    // Never revert to 'failed' once sentMessageId exists.
+    const sentPayload = {
+      status: "sent",
+      phone: recipientPhone,
+      sent_at: new Date().toISOString(),
+      zenvia_message_id: sentMessageId,
+      rendered_message: rendered,
+      error_message: null,
+      updated_at: new Date().toISOString(),
+    };
+
+    let { error: sentUpdErr } = await supabaseAdmin
+      .from("surveys")
+      .update(sentPayload)
+      .eq("id", survey.id);
+
+    if (sentUpdErr) {
+      console.error(
+        `[resendSurvey] Erro ao atualizar pesquisa ${survey.id} para 'sent' (retentando):`,
+        sentUpdErr.message,
+      );
+      const retryUpd = await supabaseAdmin
+        .from("surveys")
+        .update(sentPayload)
+        .eq("id", survey.id);
+      sentUpdErr = retryUpd.error;
+
+      if (sentUpdErr) {
+        console.error(
+          `[CRITICAL][resendSurvey] Pesquisa ${survey.id} enviada na Zenvia (${sentMessageId}), mas update para 'sent' falhou. Mantida como 'pending' para evitar reenvio duplicado:`,
+          sentUpdErr.message,
+        );
+      }
+    }
+
+    // Propaga o telefone atualizado para todas as demais pesquisas deste mesmo cliente
+    const { error: propErr } = await supabaseAdmin
+      .from("surveys")
+      .update({ phone: recipientPhone })
+      .eq("card_code", survey.card_code)
+      .neq("id", survey.id);
+
+    if (propErr) {
+      console.warn(
+        `[resendSurvey] Aviso: falha ao propagar telefone atualizado para outros registros do cliente ${survey.card_code}:`,
+        propErr.message,
+      );
+    }
+
+    return { ok: true, phone: recipientPhone };
   });
 
 export const syncClientContactFromSap = createServerFn({ method: "POST" })

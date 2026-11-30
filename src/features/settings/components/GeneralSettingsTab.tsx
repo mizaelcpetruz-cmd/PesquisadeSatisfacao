@@ -262,6 +262,30 @@ export function GeneralSettingsTab({ form, subgroups, onChange }: GeneralSetting
         </CardContent>
       </Card>
 
+      <Card className="shadow-sm border-border/60">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base font-semibold">Campo SAP para Aniversário da Empresa</CardTitle>
+          <CardDescription>
+            Informe o nome técnico do campo personalizado do Parceiro de Negócios que guarda a data
+            de fundação. Deixe vazio até confirmar o nome no SAP Service Layer.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <Label htmlFor="company-anniversary-field">Campo técnico SAP</Label>
+          <Input
+            id="company-anniversary-field"
+            value={form.company_anniversary_field}
+            onChange={(event) => onChange({ company_anniversary_field: event.target.value.trim() })}
+            placeholder="U_U_DataFundacao"
+            autoComplete="off"
+          />
+          <p className="text-xs text-muted-foreground">
+            Use o nome como aparece na resposta da API do SAP. Sem essa configuração, a rotina de
+            aniversário da empresa ficará em espera com erro visível no log.
+          </p>
+        </CardContent>
+      </Card>
+
       {/* Retry and Failover Parameters */}
       <Card className="shadow-sm border-border/60">
         <CardHeader className="pb-3">

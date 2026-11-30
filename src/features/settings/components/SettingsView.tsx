@@ -31,6 +31,7 @@ export function SettingsView() {
     inactivity_days_threshold: 120,
     winback_cooldown_days: 30,
     winback_min_historical_orders: 1,
+    company_anniversary_field: "",
   });
 
   // 1. Query App Settings

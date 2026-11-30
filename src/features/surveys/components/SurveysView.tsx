@@ -402,33 +402,11 @@ export function SurveysView() {
       <Card className="shadow-sm border-border/60">
         <CardHeader className="pb-3 border-b border-border/40">
           <CardTitle className="text-base font-semibold">
-            Parâmetros de Consulta de Pesquisas e Disparos
+            Parâmetros de Consulta de Pesquisas Realizadas
           </CardTitle>
         </CardHeader>
         <CardContent className="pt-4 space-y-4">
           <div className="flex flex-wrap items-end gap-3">
-            {/* Dispatch Category Selector */}
-            <div className="space-y-1 w-full sm:w-auto">
-              <Label className="text-xs text-muted-foreground">Tipo de Disparo / Pesquisa</Label>
-              <Select
-                value={draftCategoryFilter}
-                onValueChange={(val) =>
-                  setDraftCategoryFilter(val as "all" | SurveyDispatchCategory)
-                }
-              >
-                <SelectTrigger className="w-full sm:w-[220px] h-9">
-                  <SelectValue placeholder="Todos os disparos" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todos os Disparos</SelectItem>
-                  <SelectItem value="nps">📊 Pesquisa NPS</SelectItem>
-                  <SelectItem value="winback">🔄 Dias sem Comprar</SelectItem>
-                  <SelectItem value="birthday">🎂 Mensagens de Aniversário</SelectItem>
-                  <SelectItem value="campaigns">💬 Outras Campanhas</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
             {/* Period Selector */}
             <div className="space-y-1 w-full sm:w-auto">
               <Label className="text-xs text-muted-foreground">Filtro de Período</Label>

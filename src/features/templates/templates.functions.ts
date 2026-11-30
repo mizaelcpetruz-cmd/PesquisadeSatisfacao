@@ -60,6 +60,7 @@ export const createMessageTemplate = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
     const dbType = mapToDatabaseType(data.type, data.name, data.minScore, data.maxScore);
+    const persistedType = data.active ? dbType : `inactive:${dbType}`;
 
     if (data.isDefault) {
       await supabaseAdmin
@@ -73,7 +74,7 @@ export const createMessageTemplate = createServerFn({ method: "POST" })
       .insert({
         name: data.name,
         body: data.body,
-        type: dbType,
+        type: persistedType,
         is_default: data.isDefault,
         zenvia_template_id: dbType === "pesquisa" ? data.zenviaTemplateId || null : null,
       })
@@ -96,6 +97,7 @@ export const updateMessageTemplate = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
     const dbType = mapToDatabaseType(data.type, data.name, data.minScore, data.maxScore);
+    const persistedType = data.active ? dbType : `inactive:${dbType}`;
 
     if (data.isDefault) {
       await supabaseAdmin
@@ -110,7 +112,7 @@ export const updateMessageTemplate = createServerFn({ method: "POST" })
       .update({
         name: data.name,
         body: data.body,
-        type: dbType,
+        type: persistedType,
         is_default: data.isDefault,
         zenvia_template_id: dbType === "pesquisa" ? data.zenviaTemplateId || null : null,
       })
@@ -134,9 +136,18 @@ export const toggleTemplateActive = createServerFn({ method: "POST" })
     await assertRoles(context, ["admin", "operador"]);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
+    const { data: template, error: queryError } = await supabaseAdmin
+      .from("message_templates")
+      .select("type")
+      .eq("id", data.id)
+      .maybeSingle();
+    if (queryError || !template) throw new Error("Modelo de mensagem não encontrado.");
+
+    const baseType = getBaseType(template.type);
+    const nextType = data.active ? baseType : `inactive:${baseType}`;
     const { error } = await supabaseAdmin
       .from("message_templates")
-      .update({ is_default: data.active })
+      .update({ type: nextType })
       .eq("id", data.id);
 
     if (error) throw new Error(error.message);

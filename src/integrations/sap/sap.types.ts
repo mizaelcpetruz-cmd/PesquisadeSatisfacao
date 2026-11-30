@@ -40,6 +40,7 @@ export interface ContactInfo {
   U_Subgrupo?: string | null;
   GroupCode?: number | string | null;
   U_RecebePesquisa?: string | number | null;
+  [key: string]: unknown;
   ContactEmployees?: Array<{
     Name?: string | null;
     FirstName?: string | null;
@@ -48,6 +49,10 @@ export interface ContactInfo {
     Phone1?: string | null;
     Phone2?: string | null;
     E_Mail?: string | null;
+    DateOfBirth?: string | null;
+    BirthDate?: string | null;
+    U_DataNascimento?: string | null;
+    U_U_DataNascimento?: string | null;
   }>;
 }
 
