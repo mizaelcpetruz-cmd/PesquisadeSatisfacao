@@ -179,12 +179,12 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, HOST, () => {
   console.log(`[ProdServer] Servidor de produção Petruz Conecta ativo em http://${HOST}:${PORT}`);
 
-  // Built-in production cron trigger when ENABLE_INTERNAL_CRON_SCHEDULER is not disabled
-  // (In docker-compose, the dedicated `scheduler` container sets ENABLE_INTERNAL_CRON_SCHEDULER=false on `app`)
-  if (process.env.ENABLE_INTERNAL_CRON_SCHEDULER !== "false") {
+  // Item 13: Built-in production cron trigger is OFF by default and only starts
+  // when ENABLE_INTERNAL_CRON_SCHEDULER is explicitly set to "true".
+  if (process.env.ENABLE_INTERNAL_CRON_SCHEDULER === "true") {
     const intervalSec = Math.max(30, Number(process.env.CRON_INTERVAL_SECONDS || 60));
     console.log(
-      `[ProdServer][Scheduler] Agendador interno de produção ativo (intervalo: ${intervalSec}s).`,
+      `[ProdServer][Scheduler] Agendador interno de produção habilitado explicitamente (intervalo: ${intervalSec}s).`,
     );
     setInterval(async () => {
       const secret = process.env.CRON_SECRET;
@@ -204,6 +204,10 @@ server.listen(PORT, HOST, () => {
         console.error("[ProdServer][Scheduler] Erro ao acionar endpoint de cron:", err);
       }
     }, intervalSec * 1000);
+  } else {
+    console.log(
+      "[ProdServer][Scheduler] Agendador interno desligado por padrão (use o container 'scheduler', 'npm run cron:worker' ou defina ENABLE_INTERNAL_CRON_SCHEDULER=true).",
+    );
   }
 });
 

@@ -205,7 +205,13 @@ export function DashboardView() {
                   <div className="text-xl font-bold text-emerald-600 dark:text-emerald-400">
                     {activeMetrics.linkClicksTotal}
                   </div>
-                  <div className="text-[11px] text-muted-foreground">Acessos no Link</div>
+                  <div className="text-[11px] text-muted-foreground">Cliques Totais</div>
+                </div>
+                <div className="rounded-xl bg-background/80 border border-border px-3.5 py-2 text-center">
+                  <div className="text-xl font-bold text-emerald-600 dark:text-emerald-400">
+                    {activeMetrics.linkClicksUnique ?? activeMetrics.interacted}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">Cliques Únicos</div>
                 </div>
                 <div className="rounded-xl bg-background/80 border border-border px-3.5 py-2 text-center">
                   <div className="text-xl font-bold text-primary">

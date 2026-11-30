@@ -6,7 +6,7 @@ import { withSecurityHeaders as attachSecurityHeaders } from "@/core/security/ht
 const withSecurityHeaders = (res: Response) => attachSecurityHeaders(res, { allowScripts: false });
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function isAutomatedLinkPreviewBot(request: Request): boolean {
+export function isAutomatedLinkPreviewBot(request: Request): boolean {
   const purpose = (
     request.headers.get("purpose") ||
     request.headers.get("x-purpose") ||
@@ -37,118 +37,102 @@ function isAutomatedLinkPreviewBot(request: Request): boolean {
   return false;
 }
 
-function parseClickCountFromComment(comment: string | null | undefined): number {
+/**
+ * Legacy helper preserved so existing click counters stored in `surveys.comment` remain readable.
+ */
+export function parseClickCountFromComment(comment: string | null | undefined): number {
   if (!comment) return 0;
   const match = comment.match(/\[CLIQUES LINK:\s*(\d+)\]/i);
   return match ? parseInt(match[1], 10) || 0 : 0;
 }
 
-function buildUpdatedClickComment(
-  existingComment: string | null | undefined,
-  newCount: number,
-  nowFormatted: string,
-): string {
-  const tag = `[CLIQUES LINK: ${newCount}] Último acesso pelo link em ${nowFormatted}`;
-  if (!existingComment || !existingComment.trim()) {
-    return tag;
+/**
+ * Handles a campaign link click request:
+ * - Inserts an immutable click event into `campaign_click_events` (recording `survey_id`, `clicked_at`, and `is_automated_preview`).
+ * - Never modifies `surveys.comment` or `surveys.answered_at`, preventing race conditions on concurrent clicks.
+ */
+export async function handleCampaignClickRequest(request: Request): Promise<Response> {
+  const clientIp = getClientIp(request);
+  if (!(await checkSharedRateLimit(`campanha_click_${clientIp}`, 60, 60 * 1000))) {
+    return withSecurityHeaders(
+      new Response("Muitas requisições. Aguarde um momento.", { status: 429 }),
+    );
   }
-  if (/\[CLIQUES LINK:\s*\d+\][^\n]*/i.test(existingComment)) {
-    return existingComment.replace(/\[CLIQUES LINK:\s*\d+\][^\n]*/i, tag);
+
+  const url = new URL(request.url);
+  const surveyId = (url.searchParams.get("id") || url.searchParams.get("pedido") || "").trim();
+  const token = (url.searchParams.get("token") || "").trim();
+
+  if (!surveyId || !UUID_REGEX.test(surveyId) || !verifySurveyToken(surveyId, token)) {
+    return withSecurityHeaders(
+      new Response(
+        renderCampaignPage({
+          title: "Link Inválido ou Expirado",
+          subtitle: "Não foi possível validar o identificador deste link.",
+          clientName: "Cliente",
+          isError: true,
+        }),
+        { status: 403, headers: { "Content-Type": "text/html; charset=utf-8" } },
+      ),
+    );
   }
-  return `${tag} | ${existingComment}`;
+
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+  const { data: survey } = await supabaseAdmin
+    .from("surveys")
+    .select("id, card_name, contact_name")
+    .eq("id", surveyId)
+    .maybeSingle();
+
+  if (!survey) {
+    return withSecurityHeaders(
+      new Response(
+        renderCampaignPage({
+          title: "Mensagem não localizada",
+          subtitle: "O registro associado a este link não foi encontrado.",
+          clientName: "Cliente",
+          isError: true,
+        }),
+        { status: 404, headers: { "Content-Type": "text/html; charset=utf-8" } },
+      ),
+    );
+  }
+
+  const clientName = survey.contact_name || survey.card_name || "Cliente";
+  const isAutomatedPreview = isAutomatedLinkPreviewBot(request);
+  const userAgent = (request.headers.get("user-agent") || "").slice(0, 500) || null;
+
+  // Item 11: Record click event in dedicated table without touching comment or answered_at
+  const { error: clickErr } = await supabaseAdmin.from("campaign_click_events").insert({
+    survey_id: survey.id,
+    clicked_at: new Date().toISOString(),
+    is_automated_preview: isAutomatedPreview,
+    user_agent: userAgent,
+  });
+
+  if (clickErr) {
+    console.error("[campanha/acesso] Erro ao gravar evento de clique:", clickErr.message);
+  }
+
+  return withSecurityHeaders(
+    new Response(
+      renderCampaignPage({
+        title: "Obrigado pela sua parceria!",
+        subtitle:
+          "A equipe Petruz agradece a sua atenção e confiança. Conte sempre conosco!",
+        clientName,
+        isError: false,
+      }),
+      { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } },
+    ),
+  );
 }
 
 export const Route = createFileRoute("/api/public/campanha/acesso")({
   server: {
     handlers: {
-      GET: async ({ request }) => {
-        const clientIp = getClientIp(request);
-        if (!(await checkSharedRateLimit(`campanha_click_${clientIp}`, 60, 60 * 1000))) {
-          return withSecurityHeaders(
-            new Response("Muitas requisições. Aguarde um momento.", { status: 429 }),
-          );
-        }
-
-        const url = new URL(request.url);
-        const surveyId = (url.searchParams.get("id") || url.searchParams.get("pedido") || "").trim();
-        const token = (url.searchParams.get("token") || "").trim();
-
-        if (!surveyId || !UUID_REGEX.test(surveyId) || !verifySurveyToken(surveyId, token)) {
-          return withSecurityHeaders(
-            new Response(
-              renderCampaignPage({
-                title: "Link Inválido ou Expirado",
-                subtitle: "Não foi possível validar o identificador deste link.",
-                clientName: "Cliente",
-                isError: true,
-              }),
-              { status: 403, headers: { "Content-Type": "text/html; charset=utf-8" } },
-            ),
-          );
-        }
-
-        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-
-        const { data: survey } = await supabaseAdmin
-          .from("surveys")
-          .select("id, card_name, contact_name, comment, answered_at, rendered_message")
-          .eq("id", surveyId)
-          .maybeSingle();
-
-        if (!survey) {
-          return withSecurityHeaders(
-            new Response(
-              renderCampaignPage({
-                title: "Mensagem não localizada",
-                subtitle: "O registro associado a este link não foi encontrado.",
-                clientName: "Cliente",
-                isError: true,
-              }),
-              { status: 404, headers: { "Content-Type": "text/html; charset=utf-8" } },
-            ),
-          );
-        }
-
-        const clientName = survey.contact_name || survey.card_name || "Cliente";
-
-        // Only increment click counter when an actual person opens the link (ignore WhatsApp link preview bots)
-        if (!isAutomatedLinkPreviewBot(request)) {
-          const currentClicks = parseClickCountFromComment(survey.comment);
-          const nextClicks = currentClicks + 1;
-          const nowIso = new Date().toISOString();
-          const nowFormatted = new Date().toLocaleString("pt-BR", {
-            timeZone: "America/Belem",
-          });
-
-          const updatedComment = buildUpdatedClickComment(
-            survey.comment,
-            nextClicks,
-            nowFormatted,
-          );
-
-          await supabaseAdmin
-            .from("surveys")
-            .update({
-              comment: updatedComment,
-              answered_at: survey.answered_at || nowIso,
-              updated_at: nowIso,
-            })
-            .eq("id", survey.id);
-        }
-
-        return withSecurityHeaders(
-          new Response(
-            renderCampaignPage({
-              title: "Obrigado pela sua parceria!",
-              subtitle:
-                "A equipe Petruz agradece a sua atenção e confiança. Conte sempre conosco!",
-              clientName,
-              isError: false,
-            }),
-            { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } },
-          ),
-        );
-      },
+      GET: async ({ request }) => handleCampaignClickRequest(request),
     },
   },
 });
@@ -198,22 +182,21 @@ function renderCampaignPage(opts: {
         display: inline-block;
         background: rgba(139, 92, 246, 0.18);
         color: #c4b5fd;
-        font-weight: 600;
-        font-size: 0.85rem;
+        border: 1px solid rgba(139, 92, 246, 0.35);
         padding: 0.35rem 0.9rem;
-        border-radius: 9999px;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 600;
         margin-bottom: 1.25rem;
-        border: 1px solid rgba(139, 92, 246, 0.3);
       }
       h1 {
-        font-size: 1.75rem;
-        font-weight: 700;
-        margin: 0 0 0.85rem;
-        color: #ffffff;
+        font-size: 1.65rem;
+        margin: 0 0 0.75rem;
+        color: ${opts.isError ? "#fca5a5" : "#ffffff"};
       }
       p {
-        color: #cbd5e1;
-        font-size: 1.05rem;
+        color: #d1d5db;
+        font-size: 0.98rem;
         line-height: 1.6;
         margin: 0;
       }
@@ -221,8 +204,9 @@ function renderCampaignPage(opts: {
   </head>
   <body>
     <div class="card">
-      ${!opts.isError ? `<div class="badge">Olá, ${safeClient}!</div>` : ""}
-      <h1>${safeTitle}</h1>
+      <div class="badge">Petruz Fruity • Relacionamento</div>
+      <h1>Olá, ${safeClient}!</h1>
+      <h2 style="font-size:1.15rem;font-weight:600;margin:0 0 0.75rem;color:#e9d5ff;">${safeTitle}</h2>
       <p>${safeSubtitle}</p>
     </div>
   </body>

@@ -136,6 +136,42 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
       bucketed[catKey].push(s);
     }
 
+    // Item 11: Read click events from dedicated campaign_click_events table (excluding automated link previews),
+    // while keeping legacy [CLIQUES LINK: N] counters in `comment` readable for historical records.
+    const clickEventsBySurveyId = new Map<string, { count: number; latestClickedAt: string }>();
+    try {
+      const { data: clickRows, error: clickErr } = await supabase
+        .from("campaign_click_events")
+        .select("survey_id, clicked_at, is_automated_preview")
+        .eq("is_automated_preview", false);
+
+      if (!clickErr && Array.isArray(clickRows)) {
+        for (const row of clickRows) {
+          if (!row.survey_id) continue;
+          const prev = clickEventsBySurveyId.get(row.survey_id);
+          if (!prev) {
+            clickEventsBySurveyId.set(row.survey_id, {
+              count: 1,
+              latestClickedAt: row.clicked_at,
+            });
+          } else {
+            prev.count += 1;
+            if (row.clicked_at > prev.latestClickedAt) {
+              prev.latestClickedAt = row.clicked_at;
+            }
+          }
+        }
+      }
+    } catch {
+      // Fallback gracefully to legacy comment counters if migration is not applied yet
+    }
+
+    const getSurveyTotalClicks = (s: RawSurveyRow): number => {
+      const eventClicks = clickEventsBySurveyId.get(s.id)?.count ?? 0;
+      const legacyClicks = extractLinkClicks(s.comment);
+      return eventClicks + legacyClicks;
+    };
+
     // Build per-client purchase history ONLY for "Dias sem Comprar" (winback) to ensure instant loading
     const purchasesByClient = new Map<string, Map<number, PurchaseEvent>>();
 
@@ -227,12 +263,17 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
         .map((s) => s.score!);
       const answered = scores.length;
       let linkClicksTotal = 0;
+      let linkClicksUnique = 0;
       for (const s of items) {
-        linkClicksTotal += extractLinkClicks(s.comment);
+        const sClicks = getSurveyTotalClicks(s);
+        if (sClicks > 0) {
+          linkClicksTotal += sClicks;
+          linkClicksUnique += 1;
+        }
       }
       const interacted = items.filter(
         (s) =>
-          extractLinkClicks(s.comment) > 0 ||
+          getSurveyTotalClicks(s) > 0 ||
           s.score != null ||
           (s.comment && s.comment.trim().length > 0),
       ).length;
@@ -448,12 +489,13 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
         const hasInteraction =
           category === "nps"
             ? s.score != null && typeof s.score === "number"
-            : extractLinkClicks(s.comment) > 0 ||
+            : getSurveyTotalClicks(s) > 0 ||
               s.score != null ||
               Boolean(s.comment && s.comment.trim().length > 0);
 
         if (hasInteraction) {
-          const answerSourceDate = s.answered_at || s.sent_at;
+          const clickEventDate = clickEventsBySurveyId.get(s.id)?.latestClickedAt;
+          const answerSourceDate = s.answered_at || clickEventDate || s.sent_at;
           if (answerSourceDate) {
             const ansDate = new Date(answerSourceDate);
             const ansDayStr = ansDate.toLocaleDateString("pt-BR", {
@@ -483,6 +525,7 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
         answered,
         interacted,
         linkClicksTotal,
+        linkClicksUnique,
         failed,
         pending,
         nps,

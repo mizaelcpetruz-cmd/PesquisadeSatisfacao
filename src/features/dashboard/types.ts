@@ -19,6 +19,7 @@ export interface CategoryMetrics {
   answered: number;
   interacted: number;
   linkClicksTotal: number;
+  linkClicksUnique: number;
   failed: number;
   pending: number;
   nps: number | null;

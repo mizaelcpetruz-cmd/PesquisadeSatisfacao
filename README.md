@@ -97,14 +97,33 @@ O servidor de desenvolvimento estará disponível em `http://localhost:3000` (ou
 
 ## 📦 Scripts Disponíveis
 
-| Comando             | Descrição                                                                 |
-| :------------------ | :------------------------------------------------------------------------ |
-| `npm run dev`       | Inicia o servidor de desenvolvimento com Hot Reload                       |
-| `npm run build`     | Gera o build otimizado para produção (client & SSR)                       |
-| `npm run preview`   | Executa a prévia local do build de produção                               |
-| `npm run typecheck` | Executa a verificação estática de tipos com o TypeScript (`tsc --noEmit`) |
-| `npm run lint`      | Executa o linter ESLint                                                   |
-| `npm run format`    | Formata o código com Prettier                                             |
+| Comando               | Descrição                                                                                 |
+| :-------------------- | :---------------------------------------------------------------------------------------- |
+| `npm run dev`         | Inicia o servidor de desenvolvimento com Hot Reload e agendador automático local (60s)    |
+| `npm run build`       | Gera o build otimizado para produção (`dist/client` e `dist/server`)                      |
+| `npm start`           | Inicia o servidor HTTP de produção (`node scripts/prod-server.mjs`, sem agendador interno)|
+| `npm run cron:worker` | Inicia o worker dedicado de agendamento de produção (`node scripts/cron-scheduler.mjs`)   |
+| `npm test`            | Executa os testes automatizados dos fluxos de envio (`tests/dispatch-flows.test.ts`)      |
+| `npm run typecheck`   | Executa a verificação estática de tipos com o TypeScript (`tsc --noEmit`)                 |
+| `npm run lint`        | Executa o linter ESLint                                                                   |
+| `npm run format`      | Formata o código com Prettier                                                             |
+
+---
+
+## ⏱️ Modo Oficial do Agendador (Cron) por Ambiente
+
+O endpoint `POST /api/public/cron/run` executa as rotinas automáticas do sistema (limpeza de logs, verificação diária de conexões com alerta por transição de estado, reenvio de falhas dentro da janela de validade e processamento das agendas ativas). Todas as agendas e o job de reenvio possuem reserva atômica com expiração no banco de dados, evitando trabalho duplicado mesmo que duas chamadas ocorram ao mesmo tempo.
+
+1. **Ambiente de Desenvolvimento (`npm run dev`)**:
+   - **Modo oficial:** Automático no próprio processo de desenvolvimento (`src/server.ts`).
+   - Ao rodar `npm run dev`, um loop interno dispara as rotinas do cron automaticamente a cada **60 segundos**, sem necessidade de subir outro processo.
+2. **Ambiente de Produção via Docker Compose (`docker compose up -d`)**:
+   - **Modo oficial:** Container dedicado `scheduler` (`node scripts/cron-scheduler.mjs`).
+   - O container `app` executa `node scripts/prod-server.mjs` com o agendador interno **desligado por padrão**.
+   - O container `scheduler` chama `POST http://app:3000/api/public/cron/run` a cada 60 segundos autenticado com o cabeçalho `x-cron-key: ${CRON_SECRET}`.
+3. **Ambiente de Produção sem Container `scheduler` (Node.js Standalone / PM2 / Systemd)**:
+   - **Modo oficial A (Processo separado — recomendado):** Rodar `npm start` para o servidor HTTP e `npm run cron:worker` para o agendador dedicado.
+   - **Modo oficial B (Processo único):** Definir explicitamente `ENABLE_INTERNAL_CRON_SCHEDULER=true` no ambiente do `npm start`. Sem essa variável definida exatamente como `"true"`, o servidor de produção **não** inicia o agendador interno.
 
 ---
 

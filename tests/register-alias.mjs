@@ -7,6 +7,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, "..");
 const srcRoot = path.join(projectRoot, "src");
+const mockEnvUrl = pathToFileURL(path.join(__dirname, "mocks", "test-env.ts")).href;
+
+const MOCKED_SPECIFIERS = new Set([
+  "@/integrations/supabase/client.server",
+  "@/integrations/zenvia/zenvia.server",
+  "@/integrations/email/email.server",
+  "@/core/security/rate-limiter",
+]);
 
 function resolveCandidate(basePath) {
   const candidates = [
@@ -28,6 +36,9 @@ function resolveCandidate(basePath) {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (MOCKED_SPECIFIERS.has(specifier)) {
+      return { url: mockEnvUrl, shortCircuit: true };
+    }
     if (specifier.startsWith("@/")) {
       const targetPath = path.join(srcRoot, specifier.slice(2));
       const resolvedUrl = resolveCandidate(targetPath);
