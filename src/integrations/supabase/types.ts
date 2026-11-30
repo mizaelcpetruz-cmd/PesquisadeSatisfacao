@@ -39,6 +39,22 @@ export type Database = {
           smtp_user: string | null;
           smtp_pass: string | null;
           smtp_from: string | null;
+          last_sap_ok: boolean | null;
+          last_zenvia_ok: boolean | null;
+          last_smtp_ok: boolean | null;
+          last_connection_state: Json | null;
+          retry_locked_until: string | null;
+          retry_locked_by: string | null;
+          retry_window_birthday_same_day: boolean;
+          retry_window_winback_hours: number;
+          retry_window_campaigns_hours: number;
+          auto_dispatch_paused: boolean;
+          max_dispatches_per_run: number;
+          pending_stale_minutes: number;
+          winback_enabled: boolean;
+          inactivity_days_threshold: number;
+          winback_cooldown_days: number;
+          winback_min_historical_orders: number;
         };
         Insert: {
           cron_url?: string | null;
@@ -70,6 +86,22 @@ export type Database = {
           smtp_user?: string | null;
           smtp_pass?: string | null;
           smtp_from?: string | null;
+          last_sap_ok?: boolean | null;
+          last_zenvia_ok?: boolean | null;
+          last_smtp_ok?: boolean | null;
+          last_connection_state?: Json | null;
+          retry_locked_until?: string | null;
+          retry_locked_by?: string | null;
+          retry_window_birthday_same_day?: boolean;
+          retry_window_winback_hours?: number;
+          retry_window_campaigns_hours?: number;
+          auto_dispatch_paused?: boolean;
+          max_dispatches_per_run?: number;
+          pending_stale_minutes?: number;
+          winback_enabled?: boolean;
+          inactivity_days_threshold?: number;
+          winback_cooldown_days?: number;
+          winback_min_historical_orders?: number;
         };
         Update: {
           cron_url?: string | null;
@@ -101,6 +133,22 @@ export type Database = {
           smtp_user?: string | null;
           smtp_pass?: string | null;
           smtp_from?: string | null;
+          last_sap_ok?: boolean | null;
+          last_zenvia_ok?: boolean | null;
+          last_smtp_ok?: boolean | null;
+          last_connection_state?: Json | null;
+          retry_locked_until?: string | null;
+          retry_locked_by?: string | null;
+          retry_window_birthday_same_day?: boolean;
+          retry_window_winback_hours?: number;
+          retry_window_campaigns_hours?: number;
+          auto_dispatch_paused?: boolean;
+          max_dispatches_per_run?: number;
+          pending_stale_minutes?: number;
+          winback_enabled?: boolean;
+          inactivity_days_threshold?: number;
+          winback_cooldown_days?: number;
+          winback_min_historical_orders?: number;
         };
         Relationships: [];
       };
@@ -185,6 +233,10 @@ export type Database = {
           run_time: string;
           template_id: string | null;
           audience_card_codes: string[];
+          locked_until: string | null;
+          locked_by: string | null;
+          max_dispatches_per_run: number | null;
+          last_execution_summary: Json | null;
           updated_at: string;
         };
         Insert: {
@@ -198,6 +250,10 @@ export type Database = {
           run_time?: string;
           template_id?: string | null;
           audience_card_codes?: string[];
+          locked_until?: string | null;
+          locked_by?: string | null;
+          max_dispatches_per_run?: number | null;
+          last_execution_summary?: Json | null;
           updated_at?: string;
         };
         Update: {
@@ -211,6 +267,10 @@ export type Database = {
           run_time?: string;
           template_id?: string | null;
           audience_card_codes?: string[];
+          locked_until?: string | null;
+          locked_by?: string | null;
+          max_dispatches_per_run?: number | null;
+          last_execution_summary?: Json | null;
           updated_at?: string;
         };
         Relationships: [
@@ -219,6 +279,38 @@ export type Database = {
             columns: ["template_id"];
             isOneToOne: false;
             referencedRelation: "message_templates";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      campaign_click_events: {
+        Row: {
+          id: string;
+          survey_id: string;
+          clicked_at: string;
+          is_automated_preview: boolean;
+          user_agent: string | null;
+        };
+        Insert: {
+          id?: string;
+          survey_id: string;
+          clicked_at?: string;
+          is_automated_preview?: boolean;
+          user_agent?: string | null;
+        };
+        Update: {
+          id?: string;
+          survey_id?: string;
+          clicked_at?: string;
+          is_automated_preview?: boolean;
+          user_agent?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "campaign_click_events_survey_id_fkey";
+            columns: ["survey_id"];
+            isOneToOne: false;
+            referencedRelation: "surveys";
             referencedColumns: ["id"];
           },
         ];

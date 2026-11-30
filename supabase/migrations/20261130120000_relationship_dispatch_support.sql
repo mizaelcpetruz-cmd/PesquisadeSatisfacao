@@ -8,9 +8,19 @@ ALTER TABLE public.surveys
   ADD COLUMN IF NOT EXISTS schedule_id UUID REFERENCES public.schedules(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS dispatch_date DATE;
 
-ALTER TABLE public.surveys
-  ADD CONSTRAINT surveys_dispatch_category_check
-  CHECK (dispatch_category IN ('nps', 'winback', 'birthday', 'campaigns'));
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'surveys_dispatch_category_check'
+      AND conrelid = 'public.surveys'::regclass
+  ) THEN
+    ALTER TABLE public.surveys
+      ADD CONSTRAINT surveys_dispatch_category_check
+      CHECK (dispatch_category IN ('nps', 'winback', 'birthday', 'campaigns'));
+  END IF;
+END $$;
 
 DROP INDEX IF EXISTS public.surveys_active_doc_entry_env_uidx;
 CREATE UNIQUE INDEX surveys_active_doc_entry_env_uidx

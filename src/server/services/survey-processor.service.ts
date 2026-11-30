@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   listClosedInvoices,
@@ -13,6 +14,7 @@ import {
 } from "@/integrations/zenvia/zenvia.server";
 import {
   getBrazilDateString,
+  getBrazilTimeString,
   formatInvoiceDateUTC,
   formatLocalizedDate,
   resolveDateRange,
@@ -21,22 +23,165 @@ import {
   type Granularity,
 } from "@/core/utils/date.utils";
 import { validateAndFormatE164Mobile } from "@/core/utils/phone.utils";
-import { RelationshipProcessorService } from "./relationship-processor.service";
+import {
+  RelationshipProcessorService,
+  type ScheduleExecutionSummary,
+  type ScheduleExecutionExcludedCounts,
+} from "./relationship-processor.service";
 import { getNormalizedCategory, isTemplateActive } from "@/features/templates/types";
+
+const DEFAULT_SCHEDULE_LOCK_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+export interface ProcessSchedulesOptions {
+  now?: Date;
+  autoDispatchPaused?: boolean;
+  maxDispatchesPerRun?: number | null;
+  lockTtlMs?: number;
+  workerId?: string;
+}
 
 export class SurveyProcessorService {
   /**
-   * Processes all active scheduled survey routines (WhatsApp only).
+   * Attempts to atomically reserve a schedule in the database before processing.
+   * Uses a conditional UPDATE matching `id`, `enabled = true`, and `(locked_until IS NULL OR locked_until < nowIso)`.
+   * If a previous worker crashed, its lock expires after `lockTtlMs` and becomes eligible again.
+   */
+  static async tryAcquireScheduleLock(params: {
+    scheduleId: string;
+    now: Date;
+    lockTtlMs: number;
+    workerId: string;
+  }): Promise<{
+    acquired: boolean;
+    lastRunAt: string | null;
+  }> {
+    const { scheduleId, now, lockTtlMs, workerId } = params;
+    const nowIso = now.toISOString();
+    const lockUntilIso = new Date(now.getTime() + lockTtlMs).toISOString();
+
+    const { data, error } = await supabaseAdmin
+      .from("schedules")
+      .update({
+        locked_until: lockUntilIso,
+        locked_by: workerId,
+      })
+      .eq("id", scheduleId)
+      .eq("enabled", true)
+      .or(`locked_until.is.null,locked_until.lt.${nowIso}`)
+      .select("id, last_run_at")
+      .maybeSingle();
+
+    if (error) {
+      // Fallback only if the migration adding locked_until has not been run yet
+      if (
+        error.code === "PGRST204" ||
+        error.code === "42703" ||
+        error.message?.includes("locked_until")
+      ) {
+        return { acquired: true, lastRunAt: null };
+      }
+      console.warn(
+        `[SurveyProcessorService] Não foi possível reservar agenda ${scheduleId}:`,
+        error.message,
+      );
+      return { acquired: false, lastRunAt: null };
+    }
+
+    if (!data) {
+      return { acquired: false, lastRunAt: null };
+    }
+
+    return {
+      acquired: true,
+      lastRunAt: (data as { last_run_at?: string | null }).last_run_at ?? null,
+    };
+  }
+
+  /**
+   * Releases the schedule lock and persists the execution result and summary.
+   */
+  static async finalizeScheduleExecution(params: {
+    scheduleId: string;
+    periodStr: string;
+    now: Date;
+    summary: ScheduleExecutionSummary;
+    markRunCompleted: boolean;
+  }): Promise<void> {
+    const { scheduleId, periodStr, now, summary, markRunCompleted } = params;
+    const statusText = summary.error
+      ? `Erro: ${summary.error}`
+      : `Enviados: ${summary.sent} | Falhas: ${summary.failed} | Elegíveis: ${summary.eligible} | Restantes: ${summary.remainingByLimit}`;
+
+    const updatePayload: Record<string, unknown> = {
+      locked_until: null,
+      locked_by: null,
+      last_run_status: statusText,
+      last_execution_summary: summary,
+    };
+
+    if (markRunCompleted) {
+      updatePayload.last_run_at = now.toISOString();
+      if (periodStr === "rel:one_off" && summary.remainingByLimit === 0) {
+        updatePayload.enabled = false;
+      }
+    }
+
+    const res = await supabaseAdmin
+      .from("schedules")
+      .update(updatePayload as never)
+      .eq("id", scheduleId);
+
+    if (res.error) {
+      // Fallback if new columns are not migrated yet
+      const fallbackPayload: Record<string, unknown> = {
+        last_run_status: statusText,
+      };
+      if (markRunCompleted) {
+        fallbackPayload.last_run_at = now.toISOString();
+        if (periodStr === "rel:one_off" && summary.remainingByLimit === 0) {
+          fallbackPayload.enabled = false;
+        }
+      }
+      await supabaseAdmin
+        .from("schedules")
+        .update(fallbackPayload as never)
+        .eq("id", scheduleId);
+    }
+
+    // Persist execution summary in system_logs without any phone numbers (Item 7)
+    try {
+      await supabaseAdmin.from("system_logs").insert({
+        level: summary.error ? "error" : "info",
+        category: "schedule_execution",
+        message: `Resumo da agenda "${summary.schedule}": ${statusText}`,
+        details: JSON.stringify(summary),
+      });
+    } catch (logErr) {
+      console.warn(
+        "[SurveyProcessorService] Falha ao gravar resumo no log do sistema:",
+        logErr,
+      );
+    }
+  }
+
+  /**
+   * Processes all active scheduled survey routines (WhatsApp).
    */
   static async processSchedules(
     currentEnv: string,
     blockedSubgroups: string[],
     maxRetryAttempts: number,
     baseUrl: string,
-    currentHourMin: string,
-  ): Promise<Array<{ schedule: string; sent: number; failed: number; error?: string }>> {
-    console.log("[SurveyProcessorService] Processando rotinas de agendamento ativas (WhatsApp)...");
-    const now = new Date();
+    currentHourMin?: string,
+    options?: ProcessSchedulesOptions,
+  ): Promise<ScheduleExecutionSummary[]> {
+    console.log(
+      "[SurveyProcessorService] Processando rotinas de agendamento ativas (WhatsApp)...",
+    );
+    const now = options?.now ?? new Date();
+    const effectiveHourMin = currentHourMin ?? getBrazilTimeString(now);
+    const lockTtlMs = options?.lockTtlMs ?? DEFAULT_SCHEDULE_LOCK_TTL_MS;
+    const workerId = options?.workerId ?? `worker-${crypto.randomUUID()}`;
 
     // 1. Somente em dias úteis (não disparam em finais de semana nem feriados nacionais)
     if (!isBusinessDay(now)) {
@@ -47,9 +192,39 @@ export class SurveyProcessorService {
     }
 
     // 2. Somente em horário comercial (08:00 às 18:00)
-    if (!isCommercialHour(currentHourMin)) {
+    if (!isCommercialHour(effectiveHourMin)) {
       console.log(
-        `[SurveyProcessorService] Horário atual (${currentHourMin}) fora do horário comercial (08:00 às 18:00). Agendamentos ignorados.`,
+        `[SurveyProcessorService] Horário atual (${effectiveHourMin}) fora do horário comercial (08:00 às 18:00). Agendamentos ignorados.`,
+      );
+      return [];
+    }
+
+    // 3. Verificar configurações globais (pausa geral e limite padrão por execução)
+    let autoDispatchPaused = options?.autoDispatchPaused;
+    let globalMaxDispatches = options?.maxDispatchesPerRun;
+
+    if (autoDispatchPaused === undefined || globalMaxDispatches === undefined) {
+      const { data: rawSettings } = await supabaseAdmin
+        .from("app_settings")
+        .select("auto_dispatch_paused, max_dispatches_per_run")
+        .eq("id", 1)
+        .maybeSingle();
+
+      const settingsObj = (rawSettings ?? {}) as {
+        auto_dispatch_paused?: boolean | null;
+        max_dispatches_per_run?: number | null;
+      };
+      if (autoDispatchPaused === undefined) {
+        autoDispatchPaused = Boolean(settingsObj.auto_dispatch_paused);
+      }
+      if (globalMaxDispatches === undefined) {
+        globalMaxDispatches = settingsObj.max_dispatches_per_run ?? null;
+      }
+    }
+
+    if (autoDispatchPaused) {
+      console.log(
+        "[SurveyProcessorService] Envios automáticos pausados globalmente nas configurações.",
       );
       return [];
     }
@@ -59,7 +234,7 @@ export class SurveyProcessorService {
       .select("*, message_templates(id, name, type, body, zenvia_template_id)")
       .eq("enabled", true);
 
-    const summary: Array<{ schedule: string; sent: number; failed: number; error?: string }> = [];
+    const summary: ScheduleExecutionSummary[] = [];
 
     const todayStr = getBrazilDateString(now);
     const [curYear, curMonth, curDay] = todayStr.split("-").map(Number);
@@ -84,77 +259,153 @@ export class SurveyProcessorService {
           return getBrazilDateString(lastRun) === todayStr;
         })();
 
-      if (currentHourMin < runTime || alreadyRunToday) {
+      if (effectiveHourMin < runTime || alreadyRunToday) {
         continue;
       }
 
       const periodStr = (sch.period as string) || "day";
-
-      // Relacionamento usa as mesmas integrações e trilha de envio, com regras próprias por campanha.
       const isRelationshipSchedule =
         periodStr.startsWith("rel:") ||
         /\[(REATIVA|ANIVERS|PONTUAL)/i.test(sch.name || "");
 
+      if (!isRelationshipSchedule) {
+        // Verificação para agendamentos da semana vigente ("week:1" a "week:5" ou "week")
+        if (periodStr.startsWith("week")) {
+          let targetWeekday = 5; // Padrão: Sexta-feira
+          if (periodStr.includes(":")) {
+            targetWeekday = parseInt(periodStr.split(":")[1], 10);
+          }
+          if (curDayOfWeek !== targetWeekday) {
+            continue;
+          }
+        }
+
+        // Verificação para agendamentos do mês vigente ("month:1" a "month:31" ou "month")
+        if (periodStr.startsWith("month")) {
+          let targetMonthDay = 20; // Padrão dia 20
+          if (periodStr.includes(":")) {
+            targetMonthDay = parseInt(periodStr.split(":")[1], 10);
+          }
+          if (curDay !== targetMonthDay) {
+            continue;
+          }
+        }
+      }
+
+      // Item 2: Reserva atômica no banco antes de processar a agenda
+      const lockClaim = await SurveyProcessorService.tryAcquireScheduleLock({
+        scheduleId: sch.id,
+        now,
+        lockTtlMs,
+        workerId,
+      });
+
+      if (!lockClaim.acquired) {
+        console.log(
+          `[SurveyProcessorService] Agenda "${sch.name}" já está reservada por outra instância em execução. Ignorando.`,
+        );
+        continue;
+      }
+
+      // Re-check last_run_at returned from atomic lock claim
+      const freshLastRunAt = lockClaim.lastRunAt ?? sch.last_run_at;
+      if (
+        freshLastRunAt &&
+        getBrazilDateString(new Date(freshLastRunAt)) === todayStr
+      ) {
+        await supabaseAdmin
+          .from("schedules")
+          .update({ locked_until: null, locked_by: null })
+          .eq("id", sch.id);
+        continue;
+      }
+
+      const scheduleCap =
+        (sch as { max_dispatches_per_run?: number | null })
+          .max_dispatches_per_run ??
+        globalMaxDispatches ??
+        null;
+      const limitApplied =
+        typeof scheduleCap === "number" && scheduleCap > 0
+          ? scheduleCap
+          : null;
+
       if (isRelationshipSchedule) {
         try {
-          const relationshipResult = await RelationshipProcessorService.processSchedule(
-            sch as unknown as Parameters<typeof RelationshipProcessorService.processSchedule>[0],
-            currentEnv,
-            baseUrl,
-          );
-          if (!relationshipResult.error) {
-            const update = await supabaseAdmin
-              .from("schedules")
-              .update({
-                last_run_at: now.toISOString(),
-                ...(periodStr === "rel:one_off" ? { enabled: false } : {}),
-              })
-              .eq("id", sch.id);
-            if (update.error) {
-              relationshipResult.error = `Envios processados, mas não foi possível atualizar a agenda: ${update.error.message}`;
-            }
-          }
+          const relationshipResult =
+            await RelationshipProcessorService.processSchedule(
+              {
+                ...(sch as unknown as Parameters<
+                  typeof RelationshipProcessorService.processSchedule
+                >[0]),
+                last_run_at: freshLastRunAt,
+              },
+              currentEnv,
+              baseUrl,
+              {
+                now,
+                maxDispatchesPerRun: limitApplied,
+              },
+            );
+
+          const markRunCompleted =
+            !relationshipResult.error &&
+            (relationshipResult.remainingByLimit === 0 ||
+              relationshipResult.sent === 0);
+
+          await SurveyProcessorService.finalizeScheduleExecution({
+            scheduleId: sch.id,
+            periodStr,
+            now,
+            summary: relationshipResult,
+            markRunCompleted,
+          });
+
           summary.push(relationshipResult);
         } catch (error) {
-          summary.push({
+          const errSummary: ScheduleExecutionSummary = {
+            scheduleId: sch.id,
             schedule: sch.name,
+            executedAt: now.toISOString(),
+            category: "campaigns",
+            eligible: 0,
             sent: 0,
             failed: 0,
+            alreadySent: 0,
+            remainingByLimit: 0,
+            limitApplied,
+            excluded: {
+              noConsent: 0,
+              invalidPhone: 0,
+              blockedSubgroup: 0,
+              notFoundInSap: 0,
+            },
             error: error instanceof Error ? error.message : String(error),
+          };
+          await SurveyProcessorService.finalizeScheduleExecution({
+            scheduleId: sch.id,
+            periodStr,
+            now,
+            summary: errSummary,
+            markRunCompleted: false,
           });
+          summary.push(errSummary);
         }
         continue;
       }
 
-      // Verificação para agendamentos da semana vigente ("week:1" a "week:5" ou "week")
-      if (periodStr.startsWith("week")) {
-        let targetWeekday = 5; // Padrão: Sexta-feira
-        if (periodStr.includes(":")) {
-          targetWeekday = parseInt(periodStr.split(":")[1], 10);
-        }
-        if (curDayOfWeek !== targetWeekday) {
-          // Não é o dia da semana configurado para envio
-          continue;
-        }
-      }
+      console.log(
+        `[SurveyProcessorService] Executando rotina agendada: "${sch.name}"...`,
+      );
 
-      // Verificação para agendamentos do mês vigente ("month:1" a "month:31" ou "month")
-      if (periodStr.startsWith("month")) {
-        let targetMonthDay = 20; // Padrão dia 20
-        if (periodStr.includes(":")) {
-          targetMonthDay = parseInt(periodStr.split(":")[1], 10);
-        }
-        if (curDay !== targetMonthDay) {
-          // Não é o dia do mês configurado para envio
-          continue;
-        }
-      }
-
-      console.log(`[SurveyProcessorService] Executando rotina agendada: "${sch.name}"...`);
+      const excluded: ScheduleExecutionExcludedCounts = {
+        noConsent: 0,
+        invalidPhone: 0,
+        blockedSubgroup: 0,
+        notFoundInSap: 0,
+      };
 
       try {
-        const { from, to } = resolveDateRange(periodStr as Granularity, todayStr);
-        const invoices = await listClosedInvoices({ from, to });
         const tpl = (
           sch as {
             message_templates?: {
@@ -167,20 +418,62 @@ export class SurveyProcessorService {
           }
         ).message_templates;
 
-        if (!tpl || !isTemplateActive(tpl) || getNormalizedCategory(tpl.type, tpl.name) !== "inicial") {
-          summary.push({
+        if (
+          !tpl ||
+          !isTemplateActive(tpl) ||
+          getNormalizedCategory(tpl.type, tpl.name) !== "inicial"
+        ) {
+          const tplErrSummary: ScheduleExecutionSummary = {
+            scheduleId: sch.id,
             schedule: sch.name,
+            executedAt: now.toISOString(),
+            category: "nps",
+            eligible: 0,
             sent: 0,
             failed: 0,
-            error: "Modelo NPS ausente, inativo ou incompatível com este agendamento",
+            alreadySent: 0,
+            remainingByLimit: 0,
+            limitApplied,
+            excluded,
+            error:
+              "Modelo NPS ausente, inativo ou incompatível com este agendamento",
+          };
+          await SurveyProcessorService.finalizeScheduleExecution({
+            scheduleId: sch.id,
+            periodStr,
+            now,
+            summary: tplErrSummary,
+            markRunCompleted: false,
           });
+          summary.push(tplErrSummary);
           continue;
         }
 
-        let sent = 0;
+        const { from, to } = resolveDateRange(
+          periodStr as Granularity,
+          todayStr,
+        );
+        const invoices = await listClosedInvoices({ from, to });
+
+        // Item 6: Predictable ordering by CardCode ascending, then DocEntry ascending
+        const sortedInvoices = [...invoices].sort((a, b) => {
+          const cmp = (a.CardCode || "").localeCompare(b.CardCode || "");
+          return cmp !== 0 ? cmp : (a.DocEntry || 0) - (b.DocEntry || 0);
+        });
+
+        type EligibleNpsItem = {
+          inv: (typeof sortedInvoices)[number];
+          bp: NonNullable<Awaited<ReturnType<typeof getBusinessPartnerContact>>>;
+          phone: string;
+          docIdent: number;
+          bplName: string | null;
+        };
+
+        const readyToSend: EligibleNpsItem[] = [];
+        let alreadySent = 0;
         let failed = 0;
 
-        for (const inv of invoices) {
+        for (const inv of sortedInvoices) {
           const docIdent = inv.SequenceSerial ?? inv.DocNum;
 
           // 1. Prevenção de Duplicadas (Controle de Status no Supabase)
@@ -193,29 +486,23 @@ export class SurveyProcessorService {
             .limit(1);
 
           if (existing && existing.length > 0) {
+            alreadySent += 1;
             continue;
           }
 
           // 2. Buscar informações do Parceiro de Negócios (fail-closed se SAP indisponível)
-          const bp = await getBusinessPartnerContact(inv.CardCode, true).catch(() => null);
+          const bp = await getBusinessPartnerContact(inv.CardCode, true).catch(
+            () => null,
+          );
           if (!bp) {
             console.warn(
-              `[SurveyProcessorService] Parceiro ${inv.CardCode} não confirmado no SAP. Abortando envio para NFe ${docIdent}.`,
+              `[SurveyProcessorService] Parceiro ${inv.CardCode} não confirmado no SAP. Ignorando NFe ${docIdent}.`,
             );
-            failed++;
+            excluded.notFoundInSap += 1;
             continue;
           }
 
-          // 3. Regra Provisória de Consentimento do Piloto (U_RecebePesquisa preenchido com consentimento explícito; bloqueia vazio/nulo/0)
-          const consent = hasExplicitSurveyConsent(bp.U_RecebePesquisa);
-          if (!consent.allowed) {
-            console.log(
-              `[SurveyProcessorService] [Consentimento] Parceiro ${inv.CardCode} sem consentimento explícito (${consent.normalized}). Ignorando envio para NFe ${docIdent}.`,
-            );
-            continue;
-          }
-
-          // 4. Regras de Subgrupos Bloqueados
+          // 3. Regras de Subgrupos Bloqueados
           const bpSubgroup = bp?.U_Subgrupo?.trim() || "";
           const bpGroupCode =
             bp?.GroupCode !== undefined && bp?.GroupCode !== null
@@ -226,64 +513,63 @@ export class SurveyProcessorService {
             if (parts.length < 2) return false;
             const gCode = parts[0].trim();
             const subName = parts[1].trim();
-            return gCode === bpGroupCode && subName.toLowerCase() === bpSubgroup.toLowerCase();
+            return (
+              gCode === bpGroupCode &&
+              subName.toLowerCase() === bpSubgroup.toLowerCase()
+            );
           });
 
           if (isBlocked) {
-            console.log(
-              `[SurveyProcessorService] Parceiro ${inv.CardCode} pertence ao subgrupo bloqueado "${bpSubgroup}". Ignorando NFe ${docIdent}.`,
-            );
+            excluded.blockedSubgroup += 1;
+            continue;
+          }
+
+          // 4. Regra de Consentimento (concentrada em hasExplicitSurveyConsent)
+          const consent = hasExplicitSurveyConsent(bp.U_RecebePesquisa, "nps");
+          if (!consent.allowed) {
+            excluded.noConsent += 1;
             continue;
           }
 
           const bplName =
             inv.BPLName ||
-            (inv.BPL_IDAssignedToInvoice ? `Filial ${inv.BPL_IDAssignedToInvoice}` : null);
+            (inv.BPL_IDAssignedToInvoice
+              ? `Filial ${inv.BPL_IDAssignedToInvoice}`
+              : null);
 
           // 5. Sanitização e Validação Estrita do Telefone Celular (E.164 Brasil)
           const rawPhone = pickPhone(bp);
           const phoneValidation = validateAndFormatE164Mobile(rawPhone);
 
           if (!phoneValidation.valid || !phoneValidation.e164) {
-            const errorDesc =
-              phoneValidation.error || "Cliente sem telefone celular / WhatsApp válido no SAP.";
-            console.log(
-              `[SurveyProcessorService] Telefone Inválido para NFe ${docIdent}: ${errorDesc}`,
-            );
-
-            const failedPayload: Record<string, unknown> = {
-              sap_doc_entry: inv.DocEntry,
-              sap_doc_num: docIdent,
-              card_code: inv.CardCode,
-              card_name: inv.CardName,
-              contact_name: bp?.ContactPerson ?? null,
-              phone: rawPhone || "NÃO ENCONTRADO",
-              invoice_date: formatInvoiceDateUTC(inv.DocDate),
-              invoice_total: Number(inv.DocTotal ?? 0),
-              template_id: (sch as { template_id?: string }).template_id || null,
-              rendered_message: errorDesc,
-              status: "failed",
-              error_message: `Telefone Inválido para NFe ${docIdent}: ${errorDesc}`,
-              salesperson_name: inv.SalesPerson?.SalesEmployeeName ?? null,
-              bpl_name: bplName ?? null,
-              bpl_id: (inv.BPL_IDAssignedToInvoice as number) ?? null,
-              environment: currentEnv,
-              retry_count: maxRetryAttempts,
-            };
-
-            let fRes = await supabaseAdmin.from("surveys").insert(failedPayload as any);
-            if (fRes.error && fRes.error.code === "PGRST204") {
-              delete failedPayload.bpl_name;
-              delete failedPayload.bpl_id;
-              fRes = await supabaseAdmin.from("surveys").insert(failedPayload as any);
-            }
-            failed++;
+            excluded.invalidPhone += 1;
             continue;
           }
 
-          const phone = phoneValidation.e164;
+          readyToSend.push({
+            inv,
+            bp,
+            phone: phoneValidation.e164,
+            docIdent,
+            bplName,
+          });
+        }
 
-          // 6. Mensagem validada -> Gravação e Disparo
+        const eligible = readyToSend.length;
+        const batchToProcess =
+          limitApplied !== null
+            ? readyToSend.slice(0, limitApplied)
+            : readyToSend;
+        const remainingByLimit = Math.max(
+          0,
+          eligible - batchToProcess.length,
+        );
+
+        let sent = 0;
+
+        for (const item of batchToProcess) {
+          const { inv, bp, phone, docIdent, bplName } = item;
+
           const templateVars = buildTemplateVariables({
             contactName: bp?.ContactPerson,
             cardName: inv.CardName,
@@ -306,6 +592,9 @@ export class SurveyProcessorService {
             template_id: (sch as { template_id?: string }).template_id || null,
             rendered_message: rendered,
             status: "pending",
+            dispatch_category: "nps",
+            schedule_id: sch.id,
+            dispatch_date: todayStr,
             salesperson_name: inv.SalesPerson?.SalesEmployeeName ?? null,
             bpl_name: bplName ?? null,
             bpl_id: (inv.BPL_IDAssignedToInvoice as number) ?? null,
@@ -330,9 +619,17 @@ export class SurveyProcessorService {
             rErr = retryInsert.error;
           }
 
+          if (rErr?.code === "23505") {
+            alreadySent += 1;
+            continue;
+          }
+
           if (rErr || !row) {
-            console.error("[SurveyProcessorService] Erro ao criar registro de pesquisa:", rErr);
-            failed++;
+            console.error(
+              "[SurveyProcessorService] Erro ao criar registro de pesquisa:",
+              rErr,
+            );
+            failed += 1;
             continue;
           }
 
@@ -346,8 +643,9 @@ export class SurveyProcessorService {
             baseUrl,
           });
 
+          // Item 9: Always compute the final rendered message with filled variables
+          const finalRendered = renderTemplate(tpl.body, zenviaFields);
           let sentMessageId: string | null = null;
-          let finalRendered = rendered;
 
           try {
             if (tpl.zenvia_template_id) {
@@ -358,17 +656,24 @@ export class SurveyProcessorService {
               });
               sentMessageId = res.id;
             } else {
-              finalRendered = renderTemplate(tpl.body, zenviaFields);
-              const res = await sendWhatsAppText({ to: phone, text: finalRendered });
+              const res = await sendWhatsAppText({
+                to: phone,
+                text: finalRendered,
+              });
               sentMessageId = res.id;
             }
           } catch (wErr) {
-            console.warn(`[SurveyProcessorService] WhatsApp falhou para NF ${docIdent}:`, wErr);
+            console.warn(
+              `[SurveyProcessorService] WhatsApp falhou para NF ${docIdent}:`,
+              wErr,
+            );
             const { error: failUpdErr } = await supabaseAdmin
               .from("surveys")
               .update({
                 status: "failed",
-                error_message: wErr instanceof Error ? wErr.message : String(wErr),
+                rendered_message: finalRendered,
+                error_message:
+                  wErr instanceof Error ? wErr.message : String(wErr),
               })
               .eq("id", row.id);
             if (failUpdErr) {
@@ -377,7 +682,7 @@ export class SurveyProcessorService {
                 failUpdErr.message,
               );
             }
-            failed++;
+            failed += 1;
             continue;
           }
 
@@ -385,7 +690,7 @@ export class SurveyProcessorService {
             const sentPayload = {
               status: "sent",
               rendered_message: finalRendered,
-              sent_at: new Date().toISOString(),
+              sent_at: now.toISOString(),
               zenvia_message_id: sentMessageId,
               error_message: null,
             };
@@ -396,10 +701,6 @@ export class SurveyProcessorService {
               .eq("id", row.id);
 
             if (sentUpdErr) {
-              console.error(
-                `[SurveyProcessorService] Erro ao atualizar pesquisa ${row.id} para 'sent' (retentando):`,
-                sentUpdErr.message,
-              );
               const retryUpd = await supabaseAdmin
                 .from("surveys")
                 .update(sentPayload)
@@ -413,25 +714,61 @@ export class SurveyProcessorService {
                 );
               }
             }
-            sent++;
+            sent += 1;
           }
         }
 
-        // Update last_run_at timestamp on schedule
-        await supabaseAdmin
-          .from("schedules")
-          .update({ last_run_at: now.toISOString() })
-          .eq("id", sch.id);
-
-        summary.push({ schedule: sch.name, sent, failed });
-      } catch (err) {
-        console.error(`[SurveyProcessorService] Erro ao processar agendamento "${sch.name}":`, err);
-        summary.push({
+        const npsSummary: ScheduleExecutionSummary = {
+          scheduleId: sch.id,
           schedule: sch.name,
+          executedAt: now.toISOString(),
+          category: "nps",
+          eligible,
+          sent,
+          failed,
+          alreadySent,
+          remainingByLimit,
+          limitApplied,
+          excluded,
+        };
+
+        const markRunCompleted = remainingByLimit === 0 || sent === 0;
+        await SurveyProcessorService.finalizeScheduleExecution({
+          scheduleId: sch.id,
+          periodStr,
+          now,
+          summary: npsSummary,
+          markRunCompleted,
+        });
+
+        summary.push(npsSummary);
+      } catch (err) {
+        console.error(
+          `[SurveyProcessorService] Erro ao processar agendamento "${sch.name}":`,
+          err,
+        );
+        const errSummary: ScheduleExecutionSummary = {
+          scheduleId: sch.id,
+          schedule: sch.name,
+          executedAt: now.toISOString(),
+          category: "nps",
+          eligible: 0,
           sent: 0,
           failed: 0,
+          alreadySent: 0,
+          remainingByLimit: 0,
+          limitApplied,
+          excluded,
           error: err instanceof Error ? err.message : String(err),
+        };
+        await SurveyProcessorService.finalizeScheduleExecution({
+          scheduleId: sch.id,
+          periodStr,
+          now,
+          summary: errSummary,
+          markRunCompleted: false,
         });
+        summary.push(errSummary);
       }
     }
 

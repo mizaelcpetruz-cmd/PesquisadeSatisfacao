@@ -51,7 +51,8 @@ export const Route = createFileRoute("/api/public/cron/run")({
         await LogCleanupService.cleanOldLogs();
 
         console.log("[CRON] Execução de rotinas do sistema iniciada.");
-        const currentHourMin = getBrazilTimeString();
+        const now = new Date();
+        const currentHourMin = getBrazilTimeString(now);
 
         // Carregar configurações do app
         const { data: appSettings } = await supabaseAdmin
@@ -65,8 +66,11 @@ export const Route = createFileRoute("/api/public/cron/run")({
           retry_interval_hours?: number | null;
           max_retry_attempts?: number | null;
           blocked_subgroups?: string[] | null;
-          email_template_subject?: string | null;
-          email_template_body?: string | null;
+          auto_dispatch_paused?: boolean | null;
+          max_dispatches_per_run?: number | null;
+          retry_window_birthday_same_day?: boolean | null;
+          retry_window_winback_hours?: number | null;
+          retry_window_campaigns_hours?: number | null;
         };
 
         const appSettingsRow = (appSettings || {
@@ -74,43 +78,64 @@ export const Route = createFileRoute("/api/public/cron/run")({
           retry_interval_hours: 24,
           max_retry_attempts: 3,
           blocked_subgroups: [],
-          email_template_subject: "Pesquisa de Satisfação Petruz",
-          email_template_body: "",
+          auto_dispatch_paused: false,
+          max_dispatches_per_run: 100,
         }) as AppSettingsDataRow;
 
         const currentEnv = appSettingsRow.current_environment || "test";
         const retryIntervalHours = appSettingsRow.retry_interval_hours ?? 24;
         const maxRetryAttempts = appSettingsRow.max_retry_attempts ?? 3;
         const blockedSubgroups = appSettingsRow.blocked_subgroups || [];
-        const emailSubject =
-          appSettingsRow.email_template_subject || "Pesquisa de Satisfação Petruz";
-        const emailBodyRaw = appSettingsRow.email_template_body || "";
+        const autoDispatchPaused = Boolean(appSettingsRow.auto_dispatch_paused);
+        const maxDispatchesPerRun = appSettingsRow.max_dispatches_per_run ?? null;
         const baseUrl = getSafeBaseUrl(request);
 
-        // 2. REGRA: Teste de Conexão Diário (notifica supervisores via e-mail se houver falha de infraestrutura)
-        await ConnectionCheckService.checkAllConnections();
+        // 2. REGRA: Teste de Conexão Diário (no máximo 1x por dia; alerta por transição de estado)
+        const connectionStatus = await ConnectionCheckService.checkAllConnections({ now });
 
-        // 3. REGRA: Reenvio de Pesquisas Falhas via WhatsApp
-        await SurveyRetryService.retryFailedSurveys(
+        // 3. REGRA: Reenvio de Pesquisas Falhas via WhatsApp (com trava atômica e janela por categoria)
+        const retryResult = await SurveyRetryService.retryFailedSurveys(
           currentEnv,
           retryIntervalHours,
           maxRetryAttempts,
+          {
+            now,
+            autoDispatchPaused,
+            retryWindows: {
+              birthdaySameDay: appSettingsRow.retry_window_birthday_same_day ?? true,
+              winbackHours: appSettingsRow.retry_window_winback_hours ?? 48,
+              campaignsHours: appSettingsRow.retry_window_campaigns_hours ?? 48,
+            },
+          },
         );
 
-        // 4. Execução dos agendamentos diários ativos (WhatsApp)
-        const summary = await SurveyProcessorService.processSchedules(
+        // 4. Execução dos agendamentos ativos (WhatsApp) com reserva atômica, limite e resumo
+        const scheduleSummary = await SurveyProcessorService.processSchedules(
           currentEnv,
           blockedSubgroups,
           maxRetryAttempts,
           baseUrl,
           currentHourMin,
+          {
+            now,
+            autoDispatchPaused,
+            maxDispatchesPerRun,
+          },
         );
 
-        console.log(
-          `[CRON] Cron finalizado com sucesso. Envios WhatsApp: ${summary.reduce((acc, curr) => acc + curr.sent, 0)} sucesso, ${summary.reduce((acc, curr) => acc + curr.failed, 0)} falha.`,
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            autoDispatchPaused,
+            connectionSkipped: connectionStatus.skipped ?? false,
+            retry: retryResult,
+            processed: scheduleSummary,
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
         );
-
-        return Response.json({ ok: true, summary });
       },
     },
   },

@@ -132,11 +132,15 @@ export async function slFetch(path: string, options: RequestInit = {}): Promise<
 }
 
 /**
- * Shared consent rule for all Petruz Conecta outbound campaigns:
+ * Shared consent rule for all Petruz Conecta outbound campaigns (NPS and relationship).
  * Blocks sending when U_RecebePesquisa is null, undefined, empty, or "0"/"N".
  * Only allows sending when U_RecebePesquisa is explicitly filled with an affirmative value ("1", 1, "S", "SIM", "Y", "YES", "TRUE").
+ * Concentrated in a single function so a future separation by purpose requires a change in one place only.
  */
-export function hasExplicitSurveyConsent(value: unknown): {
+export function hasExplicitSurveyConsent(
+  value: unknown,
+  _purpose: "nps" | "winback" | "birthday" | "campaigns" = "nps",
+): {
   allowed: boolean;
   isEmpty: boolean;
   normalized: string;
@@ -473,6 +477,191 @@ export async function listClosedInvoices(opts: {
 }
 
 export const listInvoices = listClosedInvoices;
+
+export interface CustomerPurchaseSummary {
+  date: string;
+  orders: number;
+}
+
+/**
+ * Computes the last purchase date and total historical order count per customer (CardCode)
+ * without downloading DocumentLines.
+ *
+ * Strategy:
+ * 1. Attempts an OData `$apply` aggregation on `/Invoices` (grouped by CardCode).
+ * 2. If `$apply` is unavailable or unsupported in the target SAP Service Layer environment,
+ *    falls back to paginated header-only selection (`CardCode,DocDate,DocumentStatus,Cancelled,CancelStatus`).
+ * 3. In both paths, if the result set is truncated (exceeds `maxRecords` while `odata.nextLink` remains),
+ *    throws an error to block winback dispatches on incomplete data.
+ */
+export async function getCustomerPurchaseSummaries(opts: {
+  from: string;
+  to: string;
+  maxRecords?: number;
+}): Promise<Map<string, CustomerPurchaseSummary>> {
+  const maxRecords = opts.maxRecords ?? 50000;
+  const summaries = new Map<string, CustomerPurchaseSummary>();
+
+  // 1. Try OData aggregation ($apply) first
+  try {
+    const applyExpr = `filter(DocDate ge '${opts.from}' and DocDate le '${opts.to}' and Cancelled eq 'tNO' and CancelStatus eq 'csNo' and DocumentStatus eq 'bost_Close')/groupby((CardCode),aggregate(DocDate with max as LastDocDate,DocEntry with countdistinct as OrderCount))`;
+    let aggUrl: string | null = `/Invoices?$apply=${encodeURIComponent(applyExpr)}`;
+    let aggCount = 0;
+    let aggSupported = true;
+
+    while (aggUrl) {
+      const res = await slFetch(aggUrl);
+      if (!res.ok) {
+        aggSupported = false;
+        break;
+      }
+
+      const body = (await res.json()) as {
+        value?: Array<{
+          CardCode?: string;
+          LastDocDate?: string;
+          OrderCount?: number | string;
+          DocumentLines?: unknown;
+        }>;
+        "odata.nextLink"?: string;
+      };
+
+      const rows = body.value ?? [];
+      if (
+        rows.length > 0 &&
+        (rows[0].LastDocDate === undefined || rows[0].OrderCount === undefined)
+      ) {
+        aggSupported = false;
+        break;
+      }
+
+      for (const row of rows) {
+        if (!row.CardCode || !row.LastDocDate) continue;
+        const dateStr = String(row.LastDocDate).slice(0, 10);
+        const orders = Number(row.OrderCount) || 0;
+        if (orders <= 0) continue;
+        summaries.set(row.CardCode, { date: dateStr, orders });
+      }
+
+      aggCount += rows.length;
+      const nextLink = body["odata.nextLink"];
+      if (aggCount > maxRecords && nextLink) {
+        throw new Error(
+          `Consulta agregada SAP excedeu o limite de ${maxRecords} registros; resultado incompleto bloqueado para evitar elegibilidade incorreta.`,
+        );
+      }
+
+      if (!nextLink) {
+        aggUrl = null;
+      } else if (/^https?:\/\//i.test(nextLink)) {
+        const parsed = new URL(nextLink);
+        aggUrl = `${parsed.pathname}${parsed.search}`;
+      } else {
+        aggUrl = `/${nextLink.replace(/^\/+/, "")}`;
+      }
+    }
+
+    if (aggSupported) {
+      return summaries;
+    }
+    summaries.clear();
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("resultado incompleto bloqueado")) {
+      throw err;
+    }
+    summaries.clear();
+  }
+
+  // 2. Fallback: Paginated minimal header-only query (strictly WITHOUT DocumentLines)
+  const minimalSelect = [
+    "DocEntry",
+    "DocDate",
+    "CardCode",
+    "DocumentStatus",
+    "Cancelled",
+    "CancelStatus",
+  ].join(",");
+  const filter = [`DocDate ge '${opts.from}'`, `DocDate le '${opts.to}'`].join(" and ");
+  let url: string | null =
+    `/Invoices?$select=${minimalSelect}&$filter=${encodeURIComponent(filter)}&$orderby=DocDate desc&$top=500`;
+  let totalFetched = 0;
+
+  while (url) {
+    const res = await slFetch(url);
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(
+        `SAP /Invoices (resumo de compras sem linhas) falhou (${res.status}): ${text.slice(0, 300)}`,
+      );
+    }
+
+    const body = (await res.json()) as {
+      value?: Array<{
+        DocEntry?: number;
+        DocDate?: string;
+        CardCode?: string;
+        DocumentStatus?: string;
+        Cancelled?: string;
+        CancelStatus?: string;
+      }>;
+      "odata.nextLink"?: string;
+    };
+
+    const pageRows = body.value ?? [];
+    totalFetched += pageRows.length;
+
+    const nextLink = body["odata.nextLink"];
+    if (totalFetched > maxRecords && nextLink) {
+      throw new Error(
+        `Consulta SAP excedeu o limite de ${maxRecords} notas; resultado incompleto bloqueado para evitar elegibilidade incorreta na reativação.`,
+      );
+    }
+
+    for (const inv of pageRows) {
+      if (!inv.CardCode || !inv.DocDate) continue;
+
+      const isClosed =
+        inv.DocumentStatus === undefined ||
+        inv.DocumentStatus === "bost_Close" ||
+        inv.DocumentStatus === "C";
+      if (!isClosed) continue;
+
+      const isCancellation =
+        inv.CancelStatus === "csCancellation" ||
+        inv.CancelStatus === "csYes" ||
+        inv.Cancelled === "tYES" ||
+        inv.Cancelled === "Y";
+      const isNonCancelled =
+        (inv.CancelStatus === undefined && inv.Cancelled === undefined) ||
+        inv.CancelStatus === "csNo" ||
+        inv.Cancelled === "tNO" ||
+        inv.Cancelled === "N";
+      if (isCancellation || !isNonCancelled) continue;
+
+      const docDate = inv.DocDate.slice(0, 10);
+      const prior = summaries.get(inv.CardCode);
+      if (!prior) {
+        summaries.set(inv.CardCode, { date: docDate, orders: 1 });
+      } else {
+        prior.orders += 1;
+        if (docDate > prior.date) {
+          prior.date = docDate;
+        }
+      }
+    }
+
+    if (!nextLink) {
+      url = null;
+    } else if (/^https?:\/\//i.test(nextLink)) {
+      const parsed = new URL(nextLink);
+      url = `${parsed.pathname}${parsed.search}`;
+    } else {
+      url = `/${nextLink.replace(/^\/+/, "")}`;
+    }
+  }
+
+  return summaries;
+}
 
 /**
  * Validates whether an SAP invoice meets all eligibility criteria for receiving a satisfaction survey:
