@@ -3,7 +3,7 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm ci
+RUN npm ci || npm install --no-audit --no-fund
 
 COPY . .
 RUN npm run build
@@ -19,7 +19,7 @@ ENV TRUSTED_PROXY_HEADER=x-forwarded-for
 ENV ZENVIA_WEBHOOK_REQUIRE_SIGNATURE=true
 
 COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN (npm ci --omit=dev || npm install --omit=dev --no-audit --no-fund) && npm cache clean --force
 
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/scripts ./scripts
