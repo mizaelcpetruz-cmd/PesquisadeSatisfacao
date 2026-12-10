@@ -1,3 +1,5 @@
+import { isSequenceFinished, type SurveyAnswers } from "./sequence";
+
 export interface SurveyRecord {
   id: string;
   created_at: string;
@@ -13,6 +15,7 @@ export interface SurveyRecord {
   status: "pending" | "sent" | "sent_email" | "answered" | "failed";
   score: number | null;
   comment: string | null;
+  answers?: SurveyAnswers | null;
   error_message: string | null;
   salesperson_name: string | null;
   bpl_id?: number | null;
@@ -28,6 +31,10 @@ export interface SurveyRecord {
     name: string;
     type?: string | null;
   } | null;
+}
+
+export function isSurveyAnswered(s: SurveyRecord): boolean {
+  return s.status === "answered" && (s.score != null || isSequenceFinished(s.answers));
 }
 
 export type SurveyDispatchCategory = "nps" | "winback" | "birthday" | "campaigns";

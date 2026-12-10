@@ -26,7 +26,7 @@ export const getAppSettings = createServerFn({ method: "POST" })
       : [];
     const metaEntry = rawCustom.find((item) => item?.__meta === "winback_config");
     const cleanSubgroups = rawCustom.filter(
-      (item) => item?.__meta !== "winback_config",
+      (item) => !item?.__meta,
     ) as AppSettingsData["custom_subgroups"];
 
     return {
@@ -141,11 +141,22 @@ export const saveAppSettings = createServerFn({ method: "POST" })
     await assertAdmin(context);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    const cleanCustomSubgroups = (data.custom_subgroups || []).filter(
-      (item) => item?.__meta !== "winback_config",
+    const { data: existingSettings } = await supabaseAdmin
+      .from("app_settings")
+      .select("custom_subgroups")
+      .eq("id", 1)
+      .maybeSingle();
+    const existingRawCustom = Array.isArray(existingSettings?.custom_subgroups)
+      ? (existingSettings.custom_subgroups as Array<Record<string, unknown>>)
+      : [];
+    const preservedMetaEntries = existingRawCustom.filter(
+      (item) => item?.__meta && item.__meta !== "winback_config",
     );
+
+    const cleanCustomSubgroups = (data.custom_subgroups || []).filter((item) => !item?.__meta);
     const customSubgroupsWithMeta = [
       ...cleanCustomSubgroups,
+      ...preservedMetaEntries,
       {
         __meta: "winback_config",
         winback_enabled: data.winback_enabled,

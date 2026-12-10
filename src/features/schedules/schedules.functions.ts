@@ -3,6 +3,10 @@ import { z } from "zod";
 import { requireSupabaseAuth, assertRoles } from "@/integrations/supabase/auth-middleware";
 import { getNormalizedCategory, isTemplateActive } from "@/features/templates/types";
 
+const PG_UUID_REGEX =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const pgUuid = (msg = "ID inválido") => z.string().regex(PG_UUID_REGEX, msg);
+
 const ScheduleCreateSchema = z.object({
   name: z.string().trim().min(2, "Nome deve ter no mínimo 2 caracteres"),
   period: z
@@ -18,7 +22,7 @@ const ScheduleCreateSchema = z.object({
         ["rel:customer_birthday", "rel:company_anniversary", "rel:one_off"].includes(value),
       "Tipo ou período de agendamento inválido.",
     ),
-  templateId: z.string().uuid("Selecione um modelo válido"),
+  templateId: pgUuid("Selecione um modelo válido"),
   audienceCardCodes: z
     .array(z.string().trim().regex(/^[A-Za-z0-9._-]{1,50}$/))
     .max(500)
@@ -71,16 +75,20 @@ export const createSchedule = createServerFn({ method: "POST" })
     if (!isTemplateActive(template)) throw new Error("O modelo selecionado está inativo.");
 
     const category = getNormalizedCategory(template.type, template.name);
-    const scheduleCategory = data.period.startsWith("rel:winback")
-      ? "reativacao"
-      : data.period === "rel:customer_birthday"
-        ? "aniversario_cliente"
-        : data.period === "rel:company_anniversary"
-          ? "aniversario_empresa"
-          : data.period === "rel:one_off"
-            ? "pontual"
-            : "inicial";
-    if (category !== scheduleCategory) {
+    const isBirthdayPeriod =
+      data.period === "rel:customer_birthday" || data.period === "rel:company_anniversary";
+    const isBirthdayTemplate =
+      category === "aniversario_cliente" || category === "aniversario_empresa";
+    const isWinbackPeriod = data.period.startsWith("rel:winback");
+    const matchesScheduleCategory = isBirthdayPeriod
+      ? isBirthdayTemplate
+      : isWinbackPeriod
+        ? category === "reativacao" || category === "pontual"
+        : data.period === "rel:one_off"
+          ? category === "pontual"
+          : category === "inicial";
+
+    if (!matchesScheduleCategory) {
       throw new Error("O modelo selecionado não corresponde ao tipo deste agendamento.");
     }
     if (data.period === "rel:one_off") {
@@ -139,7 +147,7 @@ export const toggleSchedule = createServerFn({ method: "POST" })
   .validator((input: unknown) =>
     z
       .object({
-        id: z.string().uuid("ID inválido"),
+        id: pgUuid("ID inválido"),
         enabled: z.boolean(),
         previewConfirmed: z.boolean().optional(),
       })
@@ -177,7 +185,7 @@ export const updateScheduleTime = createServerFn({ method: "POST" })
   .validator((input: unknown) =>
     z
       .object({
-        id: z.string().uuid("ID inválido"),
+        id: pgUuid("ID inválido"),
         runTime: z
           .string()
           .regex(/^\d{2}:\d{2}$/, "Horário inválido")
@@ -220,7 +228,7 @@ export const deleteSchedule = createServerFn({ method: "POST" })
   .validator((input: unknown) =>
     z
       .object({
-        id: z.string().uuid("ID inválido"),
+        id: pgUuid("ID inválido"),
       })
       .parse(input),
   )

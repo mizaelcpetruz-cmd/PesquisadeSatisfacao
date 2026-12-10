@@ -110,9 +110,10 @@ export function ScheduleModal({
     if (!isTemplateActive(template)) return false;
     const category = getNormalizedCategory(template.type, template.name);
     if (dispatchCategory === "nps") return category === "inicial";
-    if (dispatchCategory === "winback") return category === "reativacao";
-    if (dispatchCategory === "customer_birthday") return category === "aniversario_cliente";
-    if (dispatchCategory === "company_anniversary") return category === "aniversario_empresa";
+    if (dispatchCategory === "winback") return category === "reativacao" || category === "pontual";
+    if (dispatchCategory === "customer_birthday" || dispatchCategory === "company_anniversary") {
+      return category === "aniversario_cliente" || category === "aniversario_empresa";
+    }
     return category === "pontual";
   });
 

@@ -2,6 +2,12 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { getNormalizedCategory } from "@/features/templates/types";
 import { listClosedInvoices } from "@/integrations/sap/sap-client.server";
+import {
+  extractSurveySequenceConfig,
+  averageScore,
+  isSequenceFinished,
+  type SurveyAnswers,
+} from "@/features/surveys/sequence";
 import type {
   CategoryMetrics,
   DashboardCategoryKey,
@@ -15,6 +21,7 @@ interface RawSurveyRow {
   dispatch_category?: string | null;
   score: number | null;
   comment: string | null;
+  answers?: SurveyAnswers | null;
   sent_at: string | null;
   answered_at: string | null;
   created_at: string;
@@ -95,10 +102,13 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
 
     const { data: settings } = await supabase
       .from("app_settings")
-      .select("current_environment")
+      .select("*")
       .eq("id", 1)
       .maybeSingle();
     const currentEnv = settings?.current_environment || "test";
+    const sequenceConfig = extractSurveySequenceConfig(
+      (settings ?? null) as Record<string, unknown> | null,
+    );
 
     let all: RawSurveyRow[] = [];
     let page = 0;
@@ -271,7 +281,15 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
       const scores = items
         .filter((s) => s.score != null && typeof s.score === "number")
         .map((s) => s.score!);
-      const answered = scores.length;
+      const answered =
+        scores.length +
+        items.filter((s) => s.score == null && isSequenceFinished(s.answers)).length;
+      const questionAverages = sequenceConfig.questions.map((q) => {
+        const values = items
+          .map((s) => s.answers?.[q.key])
+          .filter((n): n is number => typeof n === "number");
+        return { label: q.label, average: averageScore(values), count: values.length };
+      });
       let linkClicksTotal = 0;
       let linkClicksUnique = 0;
       for (const s of items) {
@@ -297,7 +315,8 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
       const promoters = scores.filter((n) => n >= 9).length;
       const neuters = scores.filter((n) => n === 7 || n === 8).length;
       const detractors = scores.filter((n) => n <= 6).length;
-      const nps = answered > 0 ? Math.round(((promoters - detractors) / answered) * 100) : null;
+      const nps =
+        scores.length > 0 ? Math.round(((promoters - detractors) / scores.length) * 100) : null;
 
       const sentToday = sentItems.filter((s) => {
         if (!s.sent_at) return false;
@@ -498,7 +517,7 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
 
         const hasInteraction =
           category === "nps"
-            ? s.score != null && typeof s.score === "number"
+            ? typeof s.score === "number" || isSequenceFinished(s.answers)
             : getSurveyTotalClicks(s) > 0 ||
               s.score != null ||
               Boolean(s.comment && s.comment.trim().length > 0);
@@ -550,6 +569,7 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
         recurrenceRevenue,
         recurrenceRate,
         recentRecurrences: recentRecurrences.slice(0, 15),
+        questionAverages,
         scoreDistribution,
         npsCategories,
         timelineData,

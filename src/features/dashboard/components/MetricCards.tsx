@@ -38,7 +38,7 @@ export function MetricCards({ metrics }: MetricCardsProps) {
         <Card className="shadow-sm border-border/60 hover:shadow-md transition-shadow">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
-              Índice NPS Geral
+              Índice NPS (pesquisa de 0 a 10)
             </CardTitle>
             <div className="p-2 rounded-lg bg-primary/10">
               <Sparkles className="size-4 text-primary" />
@@ -49,7 +49,7 @@ export function MetricCards({ metrics }: MetricCardsProps) {
               {metrics.nps != null ? `${metrics.nps > 0 ? `+${metrics.nps}` : metrics.nps}` : "—"}
             </div>
             <p className="text-xs text-muted-foreground mt-1">
-              {metrics.answered} respostas • {metrics.responseRate}% taxa de conversão
+              {metrics.promoters + metrics.neuters + metrics.detractors} respostas com nota única
             </p>
           </CardContent>
         </Card>
@@ -139,7 +139,7 @@ export function MetricCards({ metrics }: MetricCardsProps) {
           </div>
           <p className="text-xs text-muted-foreground mt-1">
             {isNps
-              ? `${metrics.promoters} Promotores • ${metrics.neuters} Neutros • ${metrics.detractors} Detratores`
+              ? `${metrics.responseRate}% dos clientes que receberam responderam`
               : `${metrics.linkClicksTotal} cliques no link • ${metrics.interacted} cliente(s) interagiram`}
           </p>
         </CardContent>

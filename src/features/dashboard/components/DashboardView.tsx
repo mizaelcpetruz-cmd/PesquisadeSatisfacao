@@ -375,6 +375,27 @@ export function DashboardView() {
       ) : (
         <>
           {/* Metric summary cards for NPS, Dias sem Comprar, and Outras Campanhas */}
+          {selectedCategory === "nps" && (
+            <Card className="shadow-sm border-border/60">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base font-semibold">Média por pergunta</CardTitle>
+                <CardDescription>Notas de 1 a 10 da pesquisa de satisfação</CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
+                {activeMetrics.questionAverages.map((q) => (
+                  <div key={q.label}>
+                    <div className="text-2xl font-bold">
+                      {q.average?.toLocaleString("pt-BR") ?? "—"}
+                    </div>
+                    <div className="text-xs font-medium">{q.label}</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {q.count} {q.count === 1 ? "resposta" : "respostas"}
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
           <MetricCards metrics={activeMetrics} />
 
           {/* NPS Specific Charts when NPS is selected */}

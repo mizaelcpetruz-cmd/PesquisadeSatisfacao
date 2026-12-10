@@ -1,0 +1,298 @@
+/**
+ * Pesquisa de satisfação em sequência: saudação -> 6 perguntas (1 a 10) -> comentário, se houver nota baixa.
+ *
+ * `survey_step` em `surveys`: 0 = saudação enviada, 1 a 6 = aguardando a resposta da pergunta N,
+ * 7 = aguardando comentário, 8 = encerrada.
+ */
+export interface SurveyQuestionItem {
+  key: string;
+  label: string;
+  text: string;
+}
+
+export interface SurveySequenceConfig {
+  questions: SurveyQuestionItem[];
+  scaleHint: string;
+  commentRequest: string;
+  thanksPositive: string;
+  thanksImprove: string;
+}
+
+export const SURVEY_QUESTIONS = [
+  {
+    key: "produto",
+    label: "Qualidade do produto",
+    text: "Como você avalia a qualidade dos produtos recebidos?",
+  },
+  {
+    key: "entrega",
+    label: "Prazo de entrega",
+    text: "Como você avalia o prazo de entrega em relação ao combinado?",
+  },
+  {
+    key: "recebimento",
+    label: "Condições de recebimento",
+    text: "Como você avalia as condições em que os produtos chegaram, incluindo embalagem e conservação?",
+  },
+  {
+    key: "atendimento",
+    label: "Atendimento comercial",
+    text: "Como você avalia o atendimento da nossa equipe comercial?",
+  },
+  {
+    key: "faturamento",
+    label: "Faturamento e documentos",
+    text: "Como você avalia a clareza e a precisão da nota fiscal e dos documentos do pedido?",
+  },
+  {
+    key: "pagamento",
+    label: "Condições de pagamento",
+    text: "Como você avalia as condições de pagamento?",
+  },
+] as const;
+
+export const DEFAULT_SEQUENCE_GREETING_ID = "00000000-0000-0000-0000-000000000006";
+export const DEFAULT_SEQUENCE_GREETING_NAME =
+  "[6 PERGUNTAS] Saudação da Pesquisa de Satisfação";
+export const SEQUENCE_START_BUTTON_LABEL = "Começar";
+export const SEQUENCE_START_BUTTON_PAYLOAD = "nps_comecar";
+export const DEFAULT_SEQUENCE_GREETING_BODY =
+  "Olá, {{nome}}! Obrigado por comprar com a Petruz. Queremos saber como foi sua experiência com o pedido da NF {{numero_nf}}.\n\nSão 6 perguntas rápidas. Responda cada uma com uma nota de 1 (muito insatisfeito) a 10 (muito satisfeito).\n\nToque no botão Começar para iniciar ou responda SAIR para não receber novas pesquisas.";
+
+const SCALE_HINT =
+  "Responda de 1 (muito insatisfeito) a 10 (muito satisfeito), ou 0 se não se aplica.";
+const COMMENT_REQUEST =
+  'Obrigado pelas respostas! Você pode nos contar brevemente o que aconteceu ou o que podemos melhorar?\n\nSe preferir, responda "PREFIRO NÃO COMENTAR".';
+const THANKS_POSITIVE =
+  "Muito obrigado por avaliar sua experiência com a Petruz! Sua opinião nos ajuda a melhorar a cada pedido. Conte sempre conosco!";
+const THANKS_IMPROVE =
+  "Agradecemos por nos contar sobre sua experiência. Sua resposta será analisada pela equipe responsável e, se necessário, entraremos em contato.";
+
+export const DEFAULT_SURVEY_SEQUENCE_CONFIG: SurveySequenceConfig = {
+  questions: SURVEY_QUESTIONS.map((q) => ({ key: q.key, label: q.label, text: q.text })),
+  scaleHint: SCALE_HINT,
+  commentRequest: COMMENT_REQUEST,
+  thanksPositive: THANKS_POSITIVE,
+  thanksImprove: THANKS_IMPROVE,
+};
+
+export const COMMENT_STEP = SURVEY_QUESTIONS.length + 1;
+export const DONE_STEP = COMMENT_STEP + 1;
+const LOW_SCORE_MAX = 6;
+/** Evita conversa infinita com a resposta automática do WhatsApp do cliente. */
+const MAX_INVALID_REPLIES = 2;
+
+/** Nota de 1 a 10, ou null quando o cliente respondeu 0 (não se aplica). */
+export type SurveyAnswers = Record<string, number | null>;
+
+export interface SurveyMove {
+  step: number;
+  answers: SurveyAnswers;
+  reply: string;
+  comment?: string;
+  finished?: boolean;
+}
+
+/**
+ * Normaliza uma configuração customizada da sequência de 6 perguntas garantindo sempre
+ * as 6 chaves fixas e fallback para os textos padrão quando algum campo estiver ausente.
+ */
+export function normalizeSurveySequenceConfig(raw: unknown): SurveySequenceConfig {
+  const input = (raw && typeof raw === "object" ? raw : {}) as Partial<SurveySequenceConfig>;
+  const rawQuestions = Array.isArray(input.questions) ? input.questions : [];
+
+  const questions: SurveyQuestionItem[] = SURVEY_QUESTIONS.map((def, idx) => {
+    const match =
+      rawQuestions.find((q) => q && typeof q === "object" && q.key === def.key) ??
+      rawQuestions[idx];
+    const label =
+      typeof match?.label === "string" && match.label.trim() ? match.label.trim() : def.label;
+    const text =
+      typeof match?.text === "string" && match.text.trim() ? match.text.trim() : def.text;
+    return { key: def.key, label, text };
+  });
+
+  return {
+    questions,
+    scaleHint:
+      typeof input.scaleHint === "string" && input.scaleHint.trim()
+        ? input.scaleHint.trim()
+        : SCALE_HINT,
+    commentRequest:
+      typeof input.commentRequest === "string" && input.commentRequest.trim()
+        ? input.commentRequest.trim()
+        : COMMENT_REQUEST,
+    thanksPositive:
+      typeof input.thanksPositive === "string" && input.thanksPositive.trim()
+        ? input.thanksPositive.trim()
+        : THANKS_POSITIVE,
+    thanksImprove:
+      typeof input.thanksImprove === "string" && input.thanksImprove.trim()
+        ? input.thanksImprove.trim()
+        : THANKS_IMPROVE,
+  };
+}
+
+/**
+ * Extrai a configuração salva de `app_settings` (preferindo a coluna nativa `survey_sequence_config`
+ * e usando fallback em `custom_subgroups[__meta="survey_sequence_config"]` caso a coluna ainda não exista).
+ */
+export function extractSurveySequenceConfig(
+  rawSettingsRow: Record<string, unknown> | null | undefined,
+): SurveySequenceConfig {
+  if (!rawSettingsRow) return DEFAULT_SURVEY_SEQUENCE_CONFIG;
+
+  if (rawSettingsRow.survey_sequence_config && typeof rawSettingsRow.survey_sequence_config === "object") {
+    return normalizeSurveySequenceConfig(rawSettingsRow.survey_sequence_config);
+  }
+
+  const rawCustom = Array.isArray(rawSettingsRow.custom_subgroups)
+    ? (rawSettingsRow.custom_subgroups as Array<Record<string, unknown>>)
+    : [];
+  const metaEntry = rawCustom.find((item) => item?.__meta === "survey_sequence_config");
+  if (metaEntry) {
+    return normalizeSurveySequenceConfig(metaEntry);
+  }
+
+  return DEFAULT_SURVEY_SEQUENCE_CONFIG;
+}
+
+/** Os modelos de saudação desta pesquisa são identificados pelo nome, como os de relacionamento. */
+export function isSequenceTemplate(name?: string | null): boolean {
+  return /\[6 PERGUNTAS\]/i.test(name || "");
+}
+
+export function formatSequenceQuestionMessage(
+  step: number,
+  config: SurveySequenceConfig = DEFAULT_SURVEY_SEQUENCE_CONFIG,
+): string {
+  const question = config.questions[step - 1] ?? SURVEY_QUESTIONS[step - 1];
+  return `*Pergunta ${step} de ${config.questions.length}*\n${question.text}\n\n${config.scaleHint}`;
+}
+
+function normalize(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+/** Só aceita respostas curtas com um único número, como "9", "nota 9" ou "9/10". */
+export function parseSequenceScore(text: string): number | null {
+  const match = text.trim().match(/^[^\d-]{0,12}(10|\d)(?:\s*\/\s*10)?\D{0,12}$/);
+  return match ? Number(match[1]) : null;
+}
+
+export function isSequenceStartButtonPayload(payload?: string | null): boolean {
+  if (!payload) return false;
+  const clean = normalize(payload).replace(/\s+/g, "_");
+  return /^(?:nps[_-]?)?(?:comecar|iniciar|start|ok)(?:[_-]?(?:pesquisa|survey|nps))?$/.test(clean);
+}
+
+function wantsToStart(text: string, buttonPayload?: string | null): boolean {
+  if (isSequenceStartButtonPayload(buttonPayload)) return true;
+  const clean = normalize(text);
+  if (!clean || clean.length > 30) return false;
+  return (
+    parseSequenceScore(clean) !== null ||
+    /^(ok|okay|sim|s|claro|vamos|pode|comecar|iniciar|bora|blz|beleza)\b/.test(clean) ||
+    clean.startsWith("👍")
+  );
+}
+
+/**
+ * No comentário, frases como "tive que cancelar" ou "não quero comentar" não são pedido de
+ * descadastro. Só vale o comando curto ou um pedido claro de não receber mensagens.
+ */
+export function isClearOptOut(text: string): boolean {
+  const clean = normalize(text);
+  if (/\bcomentar\b|^nao quero\W*$/.test(clean)) return false;
+  return (
+    clean.split(/\s+/).length <= 2 ||
+    /descadastr|desinscrev|pare de enviar|nao (envie|mande|mandar)|nao quero (mais )?receber|(sair|parar) (da|das|de|com)\b.*(pesquisa|lista|mensage)/.test(
+      clean,
+    )
+  );
+}
+
+/** Decide o próximo passo da conversa. Retorna null quando não há nada a responder. */
+export function nextSurveyMove(
+  state: { step: number; answers: SurveyAnswers },
+  text: string,
+  config: SurveySequenceConfig = DEFAULT_SURVEY_SEQUENCE_CONFIG,
+  buttonPayload?: string | null,
+): SurveyMove | null {
+  const { step, answers } = state;
+  const questions = config.questions;
+
+  if (step === 0) {
+    return wantsToStart(text, buttonPayload)
+      ? { step: 1, answers: {}, reply: formatSequenceQuestionMessage(1, config) }
+      : null;
+  }
+
+  if (step <= questions.length) {
+    const score = parseSequenceScore(text);
+    if (score === null) {
+      const invalid = (answers._invalid ?? 0) + 1;
+      if (invalid > MAX_INVALID_REPLIES) return null;
+      return {
+        step,
+        answers: { ...answers, _invalid: invalid },
+        reply: `Não entendi sua resposta.\n\n${formatSequenceQuestionMessage(step, config)}`,
+      };
+    }
+
+    const updated: SurveyAnswers = {
+      ...answers,
+      [questions[step - 1].key]: score === 0 ? null : score,
+    };
+    delete updated._invalid;
+
+    if (step < questions.length) {
+      return {
+        step: step + 1,
+        answers: updated,
+        reply: formatSequenceQuestionMessage(step + 1, config),
+      };
+    }
+    const hasLowScore = scoredAnswers(updated, config).some((a) => a.score <= LOW_SCORE_MAX);
+    return hasLowScore
+      ? { step: COMMENT_STEP, answers: updated, reply: config.commentRequest, finished: true }
+      : { step: DONE_STEP, answers: updated, reply: config.thanksPositive, finished: true };
+  }
+
+  if (step === COMMENT_STEP && text.trim()) {
+    const declined = /nao (quero )?comentar|^nao quero\W*$/.test(normalize(text));
+    return {
+      step: DONE_STEP,
+      answers,
+      reply: config.thanksImprove,
+      comment: declined ? undefined : text.trim(),
+    };
+  }
+
+  return null;
+}
+
+/** Perguntas que receberam nota. Ignora as não respondidas e as marcadas como "não se aplica". */
+export function scoredAnswers(
+  answers: SurveyAnswers | null | undefined,
+  config: SurveySequenceConfig = DEFAULT_SURVEY_SEQUENCE_CONFIG,
+): Array<{ key: string; label: string; score: number }> {
+  return config.questions.flatMap((q) => {
+    const score = answers?.[q.key];
+    return typeof score === "number" ? [{ key: q.key, label: q.label, score }] : [];
+  });
+}
+
+export function averageScore(scores: number[]): number | null {
+  if (scores.length === 0) return null;
+  return Math.round((scores.reduce((sum, n) => sum + n, 0) / scores.length) * 10) / 10;
+}
+
+/** As 6 perguntas foram respondidas. */
+export function isSequenceFinished(answers: SurveyAnswers | null | undefined): boolean {
+  return SURVEY_QUESTIONS.every((q) => answers?.[q.key] !== undefined);
+}

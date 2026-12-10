@@ -105,6 +105,8 @@ export function buildTemplateVariables(data: {
     representante: data.salespersonName?.trim() || "Petruz",
     numero_nf: String(data.docNum ?? ""),
     data: data.formattedDate || "",
+    START: "COMEÇAR",
+    EXIT: "SAIR",
   };
 
   if (data.surveyId) {

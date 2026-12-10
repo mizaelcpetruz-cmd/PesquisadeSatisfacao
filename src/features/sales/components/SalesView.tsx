@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
@@ -8,6 +8,7 @@ import { SalesFilters } from "./SalesFilters";
 import { SalesTable } from "./SalesTable";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import {
   Select,
   SelectContent,
@@ -16,7 +17,17 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Loader2, Send, RefreshCcw, Filter } from "lucide-react";
+import {
+  Loader2,
+  Send,
+  RefreshCcw,
+  Filter,
+  CheckCircle2,
+  AlertTriangle,
+  Info,
+  X,
+  FlaskConical,
+} from "lucide-react";
 import {
   getBrazilDateString,
   getISOWeekString,
@@ -24,6 +35,22 @@ import {
   type Granularity,
 } from "@/core/utils/date.utils";
 import type { SaleRow } from "@/integrations/sap/sap.types";
+import {
+  getNormalizedCategory,
+  isTemplateActive,
+  type MessageTemplateItem,
+} from "@/features/templates/types";
+import { stripInternalTemplatePrefix } from "@/features/templates/components/TemplateModal";
+import { TestDispatchModal } from "@/features/templates/components/TestDispatchModal";
+import { isSequenceTemplate } from "@/features/surveys/sequence";
+
+interface DispatchResultItem {
+  docEntry: number;
+  docNum: number;
+  ok: boolean;
+  status: "sent" | "failed" | "already_sent" | "opt_out";
+  error?: string;
+}
 
 export function SalesView() {
   const qc = useQueryClient();
@@ -41,6 +68,8 @@ export function SalesView() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [templateId, setTemplateId] = useState<string>("");
   const [refreshingCardCode, setRefreshingCardCode] = useState<string | null>(null);
+  const [lastDispatchResults, setLastDispatchResults] = useState<DispatchResultItem[] | null>(null);
+  const [testModalOpen, setTestModalOpen] = useState(false);
 
   const fetchSalesFn = useServerFn(fetchClosedSales);
   const refreshContactFn = useServerFn(refreshSingleContact);
@@ -52,12 +81,6 @@ export function SalesView() {
     if (granularity === "month") return month;
     if (granularity === "year") return year;
     return from;
-  };
-
-  const handleFilter = () => {
-    const computedRange =
-      granularity === "custom" ? { from, to } : resolveDateRange(granularity, getActiveRef());
-    setAppliedRange(computedRange);
   };
 
   // 1. Query Sales from SAP (on-demand when appliedRange is set, with forceFresh)
@@ -73,6 +96,20 @@ export function SalesView() {
     enabled: Boolean(appliedRange),
   });
 
+  const handleFilter = () => {
+    const computedRange =
+      granularity === "custom" ? { from, to } : resolveDateRange(granularity, getActiveRef());
+    if (
+      appliedRange &&
+      appliedRange.from === computedRange.from &&
+      appliedRange.to === computedRange.to
+    ) {
+      refetch();
+    } else {
+      setAppliedRange(computedRange);
+    }
+  };
+
   const handleRefreshContact = async (cardCode: string) => {
     setRefreshingCardCode(cardCode);
     try {
@@ -83,11 +120,12 @@ export function SalesView() {
           prev?.map((s) =>
             s.cardCode === cardCode
               ? {
-                ...s,
-                phone: updated.phone,
-                contactName: updated.contactName ?? s.contactName,
-                email: updated.email ?? s.email,
-              }
+                  ...s,
+                  phone: updated.phone,
+                  contactName: updated.contactName ?? s.contactName,
+                  email: updated.email ?? s.email,
+                  recebePesquisa: updated.recebePesquisa,
+                }
               : s,
           ) ?? [],
       );
@@ -104,33 +142,56 @@ export function SalesView() {
     }
   };
 
-  // 2. Query Active Message Templates
-  const { data: templates = [] } = useQuery({
-    queryKey: ["message-templates-active"],
+  // 2. Query All Message Templates (same cache key as TemplatesView)
+  const { data: allTemplates = [] } = useQuery({
+    queryKey: ["templates-list"],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("message_templates")
-        .select("id, name, zenvia_template_id")
+        .select("*")
+        .order("is_default", { ascending: false })
         .order("name");
-      return (data ?? []) as Array<{ id: string; name: string; zenvia_template_id: string | null }>;
+      if (error) throw new Error(error.message);
+      return (data ?? []) as MessageTemplateItem[];
     },
   });
 
+  // Filtra apenas modelos ativos de NPS (evita enviar Descadastro/Aniversário/inativos por engano)
+  const npsTemplates = useMemo(
+    () =>
+      allTemplates.filter(
+        (t) => isTemplateActive(t) && getNormalizedCategory(t.type, t.name) === "inicial",
+      ),
+    [allTemplates],
+  );
+
   useEffect(() => {
-    if (!templateId && templates.length > 0) {
-      const defaultTpl =
-        templates.find((t) => t.name.toLowerCase().includes("pesquisa")) || templates[0];
-      if (defaultTpl) setTemplateId(defaultTpl.id);
+    if (npsTemplates.length === 0) {
+      if (templateId) setTemplateId("");
+      return;
     }
-  }, [templates, templateId]);
+    const stillValid = npsTemplates.some((t) => t.id === templateId);
+    if (!stillValid) {
+      const preferred =
+        npsTemplates.find((t) => isSequenceTemplate(t.name)) ||
+        npsTemplates.find((t) => t.is_default) ||
+        npsTemplates[0];
+      if (preferred) setTemplateId(preferred.id);
+    }
+  }, [npsTemplates, templateId]);
 
   // 3. Send Surveys Mutation
   const sendMutation = useMutation({
     mutationFn: async () => {
-      if (!templateId) throw new Error("Selecione um modelo de mensagem antes de enviar.");
+      if (!templateId) {
+        throw new Error(
+          "Nenhum modelo ativo de NPS encontrado. Cadastre ou ative o modelo em Modelos de Mensagens.",
+        );
+      }
       const selectedSales = sales.filter((s) => selected.has(s.docEntry));
-      if (selectedSales.length === 0)
+      if (selectedSales.length === 0) {
         throw new Error("Selecione ao menos uma venda para disparar.");
+      }
 
       return sendSurveysFn({
         data: {
@@ -140,21 +201,27 @@ export function SalesView() {
       });
     },
     onSuccess: (res) => {
+      setLastDispatchResults(res);
       const sentCount = res.filter((r) => r.status === "sent").length;
       const alreadySentCount = res.filter((r) => r.status === "already_sent").length;
-      const failedCount = res.filter((r) => r.status === "failed").length;
-      const optOutCount = res.filter((r) => r.status === "opt_out").length;
+      const failedItems = res.filter((r) => r.status === "failed");
+      const optOutItems = res.filter((r) => r.status === "opt_out");
 
-      if (sentCount > 0 && failedCount === 0 && alreadySentCount === 0 && optOutCount === 0) {
+      if (
+        sentCount > 0 &&
+        failedItems.length === 0 &&
+        alreadySentCount === 0 &&
+        optOutItems.length === 0
+      ) {
         toast.success(`Todas as ${sentCount} pesquisas foram enviadas com sucesso!`);
       } else if (
         alreadySentCount > 0 &&
         sentCount === 0 &&
-        failedCount === 0 &&
-        optOutCount === 0
+        failedItems.length === 0 &&
+        optOutItems.length === 0
       ) {
         toast.info(
-          `${alreadySentCount} nota(s) já haviam sido enviadas anteriormente (disparo duplicado evitado). Consulte na aba 'Enviadas'.`,
+          `${alreadySentCount} nota(s) já haviam sido enviadas anteriormente (disparo duplicado evitado).`,
         );
       } else {
         if (sentCount > 0) {
@@ -163,13 +230,15 @@ export function SalesView() {
         if (alreadySentCount > 0) {
           toast.info(`${alreadySentCount} nota(s) já haviam sido enviadas anteriormente.`);
         }
-        if (failedCount > 0) {
-          toast.error(
-            `${failedCount} pesquisa(s) falharam no envio. Verifique na aba 'Falhas' do Histórico de Pesquisas.`,
-          );
+        if (failedItems.length > 0) {
+          const firstReason = failedItems[0].error ? ` Motivo: ${failedItems[0].error}` : "";
+          toast.error(`${failedItems.length} pesquisa(s) falharam no envio.${firstReason}`);
         }
-        if (optOutCount > 0) {
-          toast.warning(`${optOutCount} cliente(s) optaram por não receber pesquisas (Opt-Out).`);
+        if (optOutItems.length > 0) {
+          const firstReason = optOutItems[0].error ? ` (${optOutItems[0].error})` : "";
+          toast.warning(
+            `${optOutItems.length} cliente(s) bloqueados por consentimento/Opt-Out no SAP.${firstReason}`,
+          );
         }
       }
 
@@ -211,7 +280,16 @@ export function SalesView() {
             por lote ou individualmente.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setTestModalOpen(true)}
+            className="h-9 gap-1.5 font-medium"
+          >
+            <FlaskConical className="size-4" />
+            Disparo de Teste
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -266,19 +344,25 @@ export function SalesView() {
             {/* Template Selector & Send Action */}
             <div className="flex flex-wrap items-end gap-3 pt-2 lg:pt-0 border-t lg:border-t-0 border-border/40">
               <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">Modelo de Mensagem</label>
-                <Select value={templateId} onValueChange={setTemplateId}>
-                  <SelectTrigger className="w-[200px] h-9">
-                    <SelectValue placeholder="Selecione o modelo" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {templates.map((t) => (
-                      <SelectItem key={t.id} value={t.id}>
-                        {t.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <label className="text-xs text-muted-foreground">Modelo de Mensagem (NPS)</label>
+                {npsTemplates.length > 0 ? (
+                  <Select value={templateId} onValueChange={setTemplateId}>
+                    <SelectTrigger className="w-[240px] h-9">
+                      <SelectValue placeholder="Selecione o modelo de NPS" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {npsTemplates.map((t) => (
+                        <SelectItem key={t.id} value={t.id}>
+                          {stripInternalTemplatePrefix(t.name) || t.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <div className="h-9 px-3 rounded-md border border-dashed border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs flex items-center">
+                    Nenhum modelo NPS ativo
+                  </div>
+                )}
               </div>
 
               <Button
@@ -302,8 +386,8 @@ export function SalesView() {
           </div>
           <div className="text-[11px] text-muted-foreground bg-muted/30 px-3 py-1.5 rounded border border-border/40 flex items-center justify-between flex-wrap gap-2">
             <span>
-              🕒 <strong>Horário Comercial Obrigatório:</strong> Disparos permitidos das{" "}
-              <strong>08:00 às 18:00</strong> (fuso de Belém).
+              🕒 <strong>Horário Comercial Obrigatório:</strong> Disparos para clientes permitidos
+              das <strong>08:00 às 18:00</strong> (fuso de Belém).
             </span>
             <span>
               📅 <strong>Dias Úteis:</strong> Segunda a Sexta-feira (bloqueado em feriados e finais
@@ -313,6 +397,76 @@ export function SalesView() {
         </CardContent>
       </Card>
 
+      {/* Detailed Results from Last Dispatch */}
+      {lastDispatchResults && lastDispatchResults.length > 0 && (
+        <Card className="shadow-sm border-border/60">
+          <CardHeader className="py-3 border-b border-border/40 flex flex-row items-center justify-between space-y-0">
+            <CardTitle className="text-sm font-semibold">
+              Resultado do Último Envio ({lastDispatchResults.length} nota(s))
+            </CardTitle>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              onClick={() => setLastDispatchResults(null)}
+              title="Fechar resumo"
+            >
+              <X className="size-3.5" />
+            </Button>
+          </CardHeader>
+          <CardContent className="p-0 divide-y divide-border/40 max-h-[240px] overflow-y-auto">
+            {lastDispatchResults.map((r) => (
+              <div
+                key={`${r.docEntry}-${r.status}`}
+                className="px-4 py-2.5 flex items-start justify-between gap-3 text-xs"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  {r.status === "sent" ? (
+                    <CheckCircle2 className="size-4 text-emerald-500 shrink-0 mt-0.5" />
+                  ) : r.status === "already_sent" ? (
+                    <Info className="size-4 text-blue-500 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="size-4 text-rose-500 shrink-0 mt-0.5" />
+                  )}
+                  <div className="min-w-0">
+                    <span className="font-semibold">NF {r.docNum}</span>
+                    {r.error ? (
+                      <p className="text-[11px] text-muted-foreground break-words mt-0.5">
+                        {r.error}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">
+                        Enviado com sucesso via WhatsApp.
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <Badge
+                  variant="outline"
+                  className={`text-[10px] shrink-0 ${
+                    r.status === "sent"
+                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                      : r.status === "already_sent"
+                        ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20"
+                        : r.status === "opt_out"
+                          ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
+                          : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
+                  }`}
+                >
+                  {r.status === "sent"
+                    ? "Enviada"
+                    : r.status === "already_sent"
+                      ? "Já enviada"
+                      : r.status === "opt_out"
+                        ? "Sem consentimento / Opt-Out"
+                        : "Falhou"}
+                </Badge>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Sales Table */}
       {!appliedRange ? (
         <Card className="shadow-sm border-dashed border-border/80">
@@ -321,8 +475,8 @@ export function SalesView() {
             <p className="font-medium text-foreground">Nenhuma consulta realizada</p>
             <p className="text-xs max-w-sm">
               Selecione os parâmetros de período desejados acima e clique em{" "}
-              <strong className="text-foreground">"Filtrar Notas Fiscais"</strong> para buscar as
-              Notas Fiscais de Saída emitidas no SAP B1.
+              <strong className="text-foreground">&quot;Filtrar Notas Fiscais&quot;</strong> para
+              buscar as Notas Fiscais de Saída emitidas no SAP B1.
             </p>
           </CardContent>
         </Card>
@@ -356,6 +510,14 @@ export function SalesView() {
           refreshingCardCode={refreshingCardCode}
         />
       )}
+
+      {/* Test Dispatch Modal */}
+      <TestDispatchModal
+        open={testModalOpen}
+        onOpenChange={setTestModalOpen}
+        templates={allTemplates}
+        initialKind="nps"
+      />
     </div>
   );
 }

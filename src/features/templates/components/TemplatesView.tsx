@@ -8,26 +8,36 @@ import {
   deleteMessageTemplate,
   toggleTemplateActive,
 } from "../templates.functions";
-import { TemplateModal } from "./TemplateModal";
+import {
+  TemplateModal,
+  getSimpleKindFromTemplate,
+  stripInternalTemplatePrefix,
+  type SimpleTemplateKind,
+} from "./TemplateModal";
+import { SurveySequenceEditor } from "./SurveySequenceEditor";
+import { TestDispatchModal } from "./TestDispatchModal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2, MessageSquare, Loader2, Power } from "lucide-react";
+import { Plus, Pencil, Trash2, MessageSquare, Loader2, Power, Send } from "lucide-react";
 import {
   getNormalizedCategory,
-  getTemplateScoreRange,
   isTemplateActive,
-  isRelationshipCategory,
   type MessageTemplateItem,
 } from "../types";
+
+type TemplatesTab = "nps" | "aniversario" | "campanha" | "sair";
 
 export function TemplatesView() {
   const qc = useQueryClient();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<MessageTemplateItem | null>(null);
-  const [filterTab, setFilterTab] = useState<"all" | "nps" | "relacionamento">("all");
+  const [filterTab, setFilterTab] = useState<TemplatesTab>("nps");
+  const [testModalOpen, setTestModalOpen] = useState(false);
+  const [testKind, setTestKind] = useState<SimpleTemplateKind>("nps");
+  const [testTemplateId, setTestTemplateId] = useState<string | null>(null);
 
   const createTpl = useServerFn(createMessageTemplate);
   const updateTpl = useServerFn(updateMessageTemplate);
@@ -119,8 +129,14 @@ export function TemplatesView() {
     setModalOpen(true);
   };
 
+  const handleOpenTest = (kind: SimpleTemplateKind, templateId: string | null = null) => {
+    setTestKind(kind);
+    setTestTemplateId(templateId);
+    setTestModalOpen(true);
+  };
+
   const handleDelete = (id: string, name: string) => {
-    if (confirm(`Tem certeza que deseja excluir o modelo "${name}"?`)) {
+    if (confirm(`Tem certeza que deseja excluir o modelo "${stripInternalTemplatePrefix(name) || name}"?`)) {
       deleteMutation.mutate(id);
     }
   };
@@ -130,19 +146,14 @@ export function TemplatesView() {
     toggleMutation.mutate({ id: t.id, active: !currentActive });
   };
 
-  const filteredTemplates = templates.filter((t) => {
-    const cat = getNormalizedCategory(t.type, t.name);
-    if (filterTab === "nps") return !isRelationshipCategory(cat);
-    if (filterTab === "relacionamento") return isRelationshipCategory(cat);
-    return true;
-  });
+  const filteredTemplates = templates.filter(
+    (t) => getSimpleKindFromTemplate(t) === filterTab,
+  );
 
-  const countNps = templates.filter(
-    (t) => !isRelationshipCategory(getNormalizedCategory(t.type, t.name)),
-  ).length;
-  const countRel = templates.filter((t) =>
-    isRelationshipCategory(getNormalizedCategory(t.type, t.name)),
-  ).length;
+  const countAniversario = templates.filter((t) => getSimpleKindFromTemplate(t) === "aniversario").length;
+  const countCampanha = templates.filter((t) => getSimpleKindFromTemplate(t) === "campanha").length;
+
+  const defaultModalKind: SimpleTemplateKind = filterTab;
 
   return (
     <div className="space-y-6">
@@ -152,28 +163,40 @@ export function TemplatesView() {
             Central de Modelos de Mensagens (WhatsApp)
           </h1>
           <p className="text-sm text-muted-foreground">
-            Cadastre em um único lugar os modelos de disparo via WhatsApp para Pesquisas NPS,
-            Relacionamento (Reativação, Aniversários, Comunicados) e Descadastro (SAIR).
+            Gerencie os modelos de NPS, Aniversário, Outras Campanhas e Descadastro.
           </p>
         </div>
-        <Button onClick={handleOpenCreate} className="h-9 gap-1.5 font-medium shadow-sm">
-          <Plus className="size-4" />
-          Novo Modelo WhatsApp
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => handleOpenTest(filterTab)}
+            className="h-9 gap-1.5 font-medium"
+          >
+            <Send className="size-4" />
+            Disparo de Teste
+          </Button>
+          <Button onClick={handleOpenCreate} className="h-9 gap-1.5 font-medium shadow-sm">
+            <Plus className="size-4" />
+            Novo Modelo WhatsApp
+          </Button>
+        </div>
       </div>
 
-      <Tabs
-        value={filterTab}
-        onValueChange={(v) => setFilterTab(v as "all" | "nps" | "relacionamento")}
-      >
-        <TabsList>
-          <TabsTrigger value="all">Todos ({templates.length})</TabsTrigger>
-          <TabsTrigger value="nps">NPS ({countNps})</TabsTrigger>
-          <TabsTrigger value="relacionamento">Relacionamento ({countRel})</TabsTrigger>
+      <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as TemplatesTab)}>
+        <TabsList className="inline-flex flex-wrap h-auto gap-1 w-fit">
+          <TabsTrigger value="nps">NPS</TabsTrigger>
+          <TabsTrigger value="aniversario">Aniversário ({countAniversario})</TabsTrigger>
+          <TabsTrigger value="campanha">Outras Campanhas ({countCampanha})</TabsTrigger>
+          <TabsTrigger value="sair">Descadastro</TabsTrigger>
         </TabsList>
       </Tabs>
 
-      {isLoading ? (
+      {filterTab === "nps" ? (
+        <SurveySequenceEditor
+          templates={templates}
+          onOpenTestDispatch={() => handleOpenTest("nps")}
+        />
+      ) : isLoading ? (
         <div className="flex flex-col items-center justify-center min-h-[300px] gap-3">
           <Loader2 className="size-8 animate-spin text-primary" />
           <p className="text-sm text-muted-foreground">Carregando modelos de mensagens...</p>
@@ -199,8 +222,8 @@ export function TemplatesView() {
         <div className="grid gap-4 grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {filteredTemplates.map((t) => {
             const active = isTemplateActive(t);
-            const cat = getNormalizedCategory(t.type, t.name);
-            const range = getTemplateScoreRange(t);
+            const simpleKind = getSimpleKindFromTemplate(t);
+            const rawCat = getNormalizedCategory(t.type, t.name);
 
             return (
               <Card
@@ -213,7 +236,7 @@ export function TemplatesView() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="space-y-1">
                       <CardTitle className="text-base font-semibold leading-tight flex items-center gap-1.5">
-                        {t.name}
+                        {stripInternalTemplatePrefix(t.name) || t.name}
                       </CardTitle>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {active ? (
@@ -237,26 +260,26 @@ export function TemplatesView() {
 
                         <Badge variant="outline" className="text-[10px]">
                           {(() => {
-                            if (cat === "inicial") return "📩 NPS · Inicial";
-                            if (cat === "sair") return "🚪 WhatsApp · Sair";
-                            if (cat === "reativacao") return "🔄 Relacionamento · Reativação";
-                            if (cat === "aniversario_cliente")
-                              return "🎂 Relacionamento · Aniversário Cliente";
-                            if (cat === "aniversario_empresa")
-                              return "🎉 Relacionamento · Aniversário Empresa";
-                            if (cat === "pontual") return "💬 Relacionamento · Pontual";
-                            if (cat === "intervalo" && range) {
-                              return range.min === range.max
-                                ? `🎯 NPS · Nota ${range.min}`
-                                : `🎯 NPS · Notas ${range.min} a ${range.max}`;
-                            }
-                            return "🎯 NPS · Intervalo";
+                            if (rawCat === "intervalo") return "Legado · Faixa de Notas";
+                            if (simpleKind === "nps") return "Pesquisa NPS · Saudação + 6 Perguntas";
+                            if (simpleKind === "aniversario") return "Aniversário";
+                            if (simpleKind === "campanha") return "Outras Campanhas";
+                            return "Descadastro (SAIR)";
                           })()}
                         </Badge>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        title="Enviar disparo de teste para um número"
+                        className="size-8 text-primary hover:text-primary"
+                        onClick={() => handleOpenTest(simpleKind, t.id)}
+                      >
+                        <Send className="size-3.5" />
+                      </Button>
                       <Button
                         variant="ghost"
                         size="icon"
@@ -310,11 +333,20 @@ export function TemplatesView() {
         open={modalOpen}
         onOpenChange={setModalOpen}
         editingTemplate={editingTemplate}
-        existingTemplates={templates}
+        defaultKind={defaultModalKind}
         onSave={async (data) => {
           await saveMutation.mutateAsync(data);
         }}
         isSaving={saveMutation.isPending}
+      />
+
+      {/* Test Dispatch Modal (all 4 types, custom phone number on the spot) */}
+      <TestDispatchModal
+        open={testModalOpen}
+        onOpenChange={setTestModalOpen}
+        templates={templates}
+        initialKind={testKind}
+        initialTemplateId={testTemplateId}
       />
     </div>
   );

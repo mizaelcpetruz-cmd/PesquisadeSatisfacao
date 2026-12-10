@@ -46,10 +46,12 @@ import {
 import {
   getSurveyDispatchCategory,
   getSurveyDispatchCategoryLabel,
+  isSurveyAnswered,
   type SurveyDispatchCategory,
   type SurveyRecord,
   type StalePendingSurveyItem,
 } from "../types";
+import { SURVEY_QUESTIONS } from "../sequence";
 
 export function SurveysView() {
   const [hasFiltered, setHasFiltered] = useState(false);
@@ -316,11 +318,11 @@ export function SurveysView() {
     return true;
   });
 
-  const isScoredAnswer = (s: SurveyRecord) => s.status === "answered" && s.score != null;
+  const isScoredAnswer = isSurveyAnswered;
   const isSentStatus = (s: SurveyRecord) =>
     s.status === "sent" ||
     s.status === "sent_email" ||
-    (s.status === "answered" && s.score == null);
+    (s.status === "answered" && !isSurveyAnswered(s));
 
   // Filter further by Status Tab
   const tabFiltered = dateAndSearchFiltered.filter((s) => {
@@ -354,6 +356,7 @@ export function SurveysView() {
       "Telefone (WhatsApp)",
       "Status",
       "Nota",
+      ...SURVEY_QUESTIONS.map((q) => q.label),
       "Comentário / Detalhes de Erro",
       "Vendedor",
     ];
@@ -369,6 +372,7 @@ export function SurveysView() {
       s.phone ?? "",
       s.status,
       s.score ?? "",
+      ...SURVEY_QUESTIONS.map((q) => s.answers?.[q.key] ?? ""),
       `"${(s.comment || s.error_message || "").replace(/"/g, '""')}"`,
       `"${(s.salesperson_name || "").replace(/"/g, '""')}"`,
     ]);

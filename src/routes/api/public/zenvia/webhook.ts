@@ -3,6 +3,12 @@ import crypto from "crypto";
 import { isHighEntropySecret, getSafeBaseUrl } from "@/core/config/env.server";
 import { DEFAULT_EMAIL_BODY, renderEmailTemplate, sendEmail } from "@/integrations/email";
 import { sendWhatsAppText } from "@/integrations/zenvia/zenvia.server";
+import type {
+  ZenviaWebhookEventPayload,
+  ZenviaWebhookMessage,
+  ZenviaWebhookMessageContent,
+  ZenviaWebhookMessageStatus,
+} from "@/integrations/zenvia/zenvia.types";
 import { isOptOutCommand } from "@/core/utils/phone.utils";
 import {
   getBusinessPartnerContact,
@@ -15,6 +21,15 @@ import {
   getTemplateScoreRange,
   isTemplateActive,
 } from "@/features/templates/types";
+import {
+  COMMENT_STEP,
+  DONE_STEP,
+  extractSurveySequenceConfig,
+  isClearOptOut,
+  isSequenceTemplate,
+  nextSurveyMove,
+  type SurveyAnswers,
+} from "@/features/surveys/sequence";
 
 const MAX_RECENT_EVENTS = 5000;
 const recentEvents = new Map<string, number>();
@@ -169,24 +184,27 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
         }
 
         if (!isAuthorizedWebhook(request, rawBody)) {
+          console.warn("[WEBHOOK] Requisição rejeitada na autenticação/assinatura.");
           return new Response("Unauthorized", { status: 401 });
         }
+        console.log("[WEBHOOK] Autenticação aceita.");
 
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-        let body: Record<string, unknown> = {};
+        let body: ZenviaWebhookEventPayload = {};
         try {
-          body = JSON.parse(rawBody) as Record<string, unknown>;
+          body = JSON.parse(rawBody) as ZenviaWebhookEventPayload;
         } catch {
           return new Response("Invalid JSON", { status: 400 });
         }
 
-        const eventType = body.type as string | undefined;
+        const eventType = body.type;
 
         // Extract unique event or message ID (Item 18)
         const rawMessageId = (
-          (body.id as string) ||
-          (body.messageId as string) ||
-          ((body.message as Record<string, unknown>)?.id as string)
+          body.id ||
+          body.messageId ||
+          body.message?.id ||
+          body.event?.message?.id
         )?.trim();
 
         if (!rawMessageId) {
@@ -194,11 +212,7 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
         }
 
         // Persistent deduplication (Item 18: Survives restarts, coordinates instances)
-        const messageStatus = (body.messageStatus ?? {}) as {
-          status?: string;
-          code?: string;
-          description?: string;
-        };
+        const messageStatus: ZenviaWebhookMessageStatus = body.messageStatus ?? {};
         const statusSuffix = messageStatus.status ? `:${messageStatus.status}` : "";
         const dedupKey = `${eventType || "unknown"}:${rawMessageId}${statusSuffix}`;
 
@@ -339,25 +353,21 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
         }
 
         // 2. Tratar mensagens recebidas do cliente (MESSAGE)
-        const message = (body.message ?? {}) as {
-          id?: string;
-          from?: string;
-          to?: string;
-          direction?: string;
-          contents?: Array<{ type?: string; text?: string }>;
-        };
+        const message: ZenviaWebhookMessage = body.message ?? body.event?.message ?? {};
 
         // Se for mensagem de saída enviada pela própria empresa, apenas confirma o recebimento
-        if (body.direction === "OUT" || message.direction === "OUT") {
+        const direction = body.direction || message.direction || "IN";
+        if (direction === "OUT") {
           return new Response("ok", { status: 200 });
         }
 
-        const messageId = (message.id || body.id || body.messageId) as string | undefined;
+        const messageId = message.id || body.id || body.messageId;
 
-        const from = (message.from ?? "").replace(/\D+/g, "");
-        const rawText = (message.contents ?? []).find((c) => c.type === "text")?.text?.trim() ?? "";
+        const from = (message.from ?? body.from ?? "").replace(/\D+/g, "");
+        const inbound = extractInboundMessageContent(message.contents ?? body.contents);
         // Finding 17: Limit text length to 1000 characters
-        const text = rawText.slice(0, 1000);
+        const text = inbound.text;
+        const buttonPayload = inbound.buttonPayload;
 
         // Finding 17: Sanitize payload saved in DB to avoid uncontrolled storage growth
         const sanitizedPayload = {
@@ -365,6 +375,8 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
           type: body.type,
           from,
           text,
+          ...(buttonPayload ? { buttonPayload } : {}),
+          ...(inbound.contentType ? { contentType: inbound.contentType } : {}),
           timestamp: body.timestamp || new Date().toISOString(),
         };
 
@@ -379,14 +391,46 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
 
         const maskedPhone = maskPhone(from);
         console.log(
-          `[WEBHOOK] Mensagem recebida de ${maskedPhone}. Nota extraída: ${score !== null ? score : "nenhuma"} (tamanho texto: ${text.length})`,
+          `[WEBHOOK] Evento não duplicado (${dedupKey}) | direction=${direction} | telefone=${maskedPhone} | nota=${score !== null ? score : "nenhuma"} | textoLen=${text.length}${buttonPayload ? ` | payload=${buttonPayload}` : ""}`,
         );
 
         if (from) {
           const phoneCandidates = getPhoneCandidates(from);
 
-          // 2.1 Verificar se o cliente enviou comando de OPT-OUT ("Sair", "Parar", "Cancelar", etc.)
-          if (isOptOutCommand(text)) {
+          // Última pesquisa enviada a este telefone nos últimos 30 dias
+          const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
+          const { data: surveys } = await supabaseAdmin
+            .from("surveys")
+            .select("*, message_templates(name)")
+            .in("phone", phoneCandidates)
+            .gte("sent_at", since)
+            .in("status", ["sent", "sent_email", "answered"])
+            .order("sent_at", { ascending: false })
+            .limit(1);
+
+          const target = surveys?.[0];
+          const surveyStep = target?.survey_step ?? 0;
+          const isSequence = Boolean(
+            target &&
+              (surveyStep > 0 ||
+                (target.status !== "answered" &&
+                  isSequenceTemplate(target.message_templates?.name))),
+          );
+          const isCommentReply =
+            isSequence && surveyStep === COMMENT_STEP && !isClearOptOut(text);
+
+          // 2.1 Verificar se o cliente enviou comando de OPT-OUT ("Sair", "Parar", "Cancelar", etc. ou botão de saída)
+          const isOptOut =
+            isOptOutCommand(text) ||
+            (buttonPayload !== null && isOptOutCommand(buttonPayload.replace(/[_-]+/g, " ")));
+          if (isOptOut && !isCommentReply) {
+            if (target && isSequence) {
+              await supabaseAdmin
+                .from("surveys")
+                .update({ survey_step: DONE_STEP })
+                .eq("id", target.id);
+            }
+
             console.log(
               `[WEBHOOK] Comando de Opt-Out identificado do telefone ${maskedPhone}. Verificando correspondência no histórico...`,
             );
@@ -420,8 +464,12 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
               });
             } else if (distinctCardCodes.length === 1 && recentSurvey?.card_code) {
               const cardCode = recentSurvey.card_code;
-              // Atualizar U_RecebePesquisa = "0" no SAP Service Layer apenas quando o cliente é inequívoco
-              await updateBusinessPartnerOptOut(cardCode, true);
+              const isTestRecord = cardCode.toUpperCase() === "TESTE";
+
+              // Atualizar U_RecebePesquisa = "0" no SAP Service Layer apenas para clientes reais (nunca em disparos de teste)
+              if (!isTestRecord) {
+                await updateBusinessPartnerOptOut(cardCode, true);
+              }
 
               // Atualizar registro local e gerar log de auditoria sem expor PII bruta
               if (recentSurvey.id) {
@@ -429,7 +477,9 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
                   .from("surveys")
                   .update({
                     status: "answered",
-                    comment: "[OPT-OUT VIA WHATSAPP] Cliente solicitou descadastro.",
+                    comment: isTestRecord
+                      ? "[OPT-OUT VIA WHATSAPP - TESTE] Descadastro testado com sucesso (SAP não alterado)."
+                      : "[OPT-OUT VIA WHATSAPP] Cliente solicitou descadastro.",
                     answered_at: new Date().toISOString(),
                   })
                   .eq("id", recentSurvey.id);
@@ -438,8 +488,10 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
               await supabaseAdmin.from("system_logs").insert({
                 level: "info",
                 category: "opt_out",
-                message: `Cliente ${cardCode} (${recentSurvey.card_name}) optou por sair das pesquisas via WhatsApp. SAP atualizado (U_RecebePesquisa = 0).`,
-                details: JSON.stringify({ maskedPhone, cardCode }),
+                message: isTestRecord
+                  ? `Opt-Out recebido em disparo de teste (${maskedPhone}). SAP não foi alterado.`
+                  : `Cliente ${cardCode} (${recentSurvey.card_name}) optou por sair das pesquisas via WhatsApp. SAP atualizado (U_RecebePesquisa = 0).`,
+                details: JSON.stringify({ maskedPhone, cardCode, isTestRecord }),
               });
             } else {
               console.warn(
@@ -473,18 +525,97 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
             return new Response("ok", { status: 200 });
           }
 
-          // 2.2 Fluxo normal de NPS: buscar última pesquisa enviada nos últimos 30 dias
-          const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
-          const { data: surveys } = await supabaseAdmin
-            .from("surveys")
-            .select("id, status, score, comment")
-            .in("phone", phoneCandidates)
-            .gte("sent_at", since)
-            .in("status", ["sent", "sent_email", "answered"])
-            .order("sent_at", { ascending: false })
-            .limit(1);
+          // 2.2 Pesquisa em sequência (6 perguntas)
+          if (target && isSequence) {
+            console.log(
+              `[WEBHOOK] Pesquisa localizada (${target.id}) | stepAtual=${surveyStep} | template=${target.message_templates?.name || "?"}`,
+            );
+            const { data: rawSettings } = await supabaseAdmin
+              .from("app_settings")
+              .select("*")
+              .eq("id", 1)
+              .maybeSingle();
+            const sequenceConfig = extractSurveySequenceConfig(
+              (rawSettings ?? null) as Record<string, unknown> | null,
+            );
 
-          const target = surveys?.[0];
+            const answers = (target.answers ?? {}) as SurveyAnswers;
+            const move = nextSurveyMove(
+              { step: surveyStep, answers },
+              text,
+              sequenceConfig,
+              buttonPayload,
+            );
+            if (!move) {
+              console.log(
+                `[WEBHOOK] Mensagem ignorada pela sequência (${target.id}) | stepAtual=${surveyStep}`,
+              );
+              return new Response("ok", { status: 200 });
+            }
+
+            // Só avança se nenhuma outra mensagem do cliente tiver avançado a pesquisa antes
+            const { data: advanced, error: advanceErr } = await supabaseAdmin
+              .from("surveys")
+              .update({
+                survey_step: move.step,
+                answers: move.answers,
+                ...(move.comment ? { comment: move.comment.slice(0, 2000) } : {}),
+                ...(move.finished
+                  ? { status: "answered", answered_at: new Date().toISOString() }
+                  : {}),
+              })
+              .eq("id", target.id)
+              .eq("survey_step", surveyStep)
+              .select("id");
+
+            if (advanceErr) {
+              console.error("[WEBHOOK] Erro ao gravar resposta da pesquisa:", advanceErr.message);
+            }
+            if (!advanced?.length) return new Response("ok", { status: 200 });
+
+            console.log(
+              `[WEBHOOK] Sequência avançada (${target.id}): step ${surveyStep} -> ${move.step}`,
+            );
+
+            try {
+              const sendRes = await sendWhatsAppText({ to: from, text: move.reply });
+              console.log(
+                `[WEBHOOK] Etapa ${move.step} enviada via Zenvia (messageId=${sendRes.id}, telefone=${maskedPhone}).`,
+              );
+            } catch (err) {
+              const errMsg = err instanceof Error ? err.message : String(err);
+              console.error(
+                `[WEBHOOK] Erro ao enviar etapa ${move.step} da pesquisa (${target.id}):`,
+                errMsg,
+              );
+              await supabaseAdmin.from("system_logs").insert({
+                level: "error",
+                category: "webhook_sequence_send_error",
+                message: `Falha ao enviar etapa ${move.step} da pesquisa ${target.id} para ${maskedPhone}: ${errMsg}`,
+                details: JSON.stringify({
+                  surveyId: target.id,
+                  fromStep: surveyStep,
+                  attemptedStep: move.step,
+                }),
+              });
+              // O cliente não recebeu a próxima pergunta: volta a etapa para ele poder responder de novo
+              if (move.step !== DONE_STEP) {
+                await supabaseAdmin
+                  .from("surveys")
+                  .update({
+                    survey_step: surveyStep,
+                    answers,
+                    status: target.status,
+                    answered_at: target.answered_at,
+                  })
+                  .eq("id", target.id)
+                  .eq("survey_step", move.step);
+              }
+            }
+            return new Response("ok", { status: 200 });
+          }
+
+          // 2.3 Pesquisa antiga, com nota única de 0 a 10
           if (target) {
             const hasExistingScore = target.status === "answered" && target.score !== null;
 
@@ -588,6 +719,53 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
     },
   },
 });
+
+function extractInboundMessageContent(
+  contents?: ZenviaWebhookMessageContent[],
+): { text: string; buttonPayload: string | null; contentType: string | null } {
+  const list = Array.isArray(contents) ? contents : [];
+  const item =
+    list.find(
+      (c) =>
+        c &&
+        c.type !== "json" &&
+        (c.type === "text" ||
+          c.type === "button" ||
+          c.type === "reply" ||
+          typeof c.payload === "string" ||
+          typeof c.text === "string" ||
+          Boolean(c.button) ||
+          Boolean(c.reply)),
+    ) ?? list.find((c) => c && c.type !== "json");
+
+  if (!item) {
+    return { text: "", buttonPayload: null, contentType: null };
+  }
+
+  const rawPayload = (
+    (typeof item.payload === "string" ? item.payload : undefined) ??
+    item.button?.payload ??
+    item.reply?.payload ??
+    item.reply?.id ??
+    item.button?.id ??
+    item.id ??
+    ""
+  ).trim();
+
+  const rawText = (
+    item.text ??
+    item.button?.text ??
+    item.reply?.title ??
+    item.title ??
+    rawPayload
+  ).trim();
+
+  return {
+    text: rawText.slice(0, 1000),
+    buttonPayload: rawPayload ? rawPayload.slice(0, 200) : null,
+    contentType: item.type ?? null,
+  };
+}
 
 function maskPhone(phone: string): string {
   const digits = phone.replace(/\D+/g, "");

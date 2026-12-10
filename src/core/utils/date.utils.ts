@@ -153,8 +153,10 @@ export function resolveDateRange(
     return { from: yesterdayStr, to: yesterdayStr };
   }
   if (g === "day") return { from: ref, to: ref };
-  if (g === "week" || g.startsWith("week:"))
+  if (g === "week" || g.startsWith("week:")) {
+    if (/^\d{4}-W\d{2}$/.test(ref)) return getRangeFromWeek(ref);
     return getRangeFromWeek(getISOWeekString(new Date(`${ref}T12:00:00Z`)));
+  }
   if (g === "month" || g.startsWith("month:")) {
     const [y, m] = ref.slice(0, 7).split("-").map(Number);
     const last = new Date(Date.UTC(y, m, 0)).getUTCDate();

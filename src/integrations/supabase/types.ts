@@ -55,6 +55,7 @@ export type Database = {
           inactivity_days_threshold: number;
           winback_cooldown_days: number;
           winback_min_historical_orders: number;
+          survey_sequence_config: Json | null;
         };
         Insert: {
           cron_url?: string | null;
@@ -102,6 +103,7 @@ export type Database = {
           inactivity_days_threshold?: number;
           winback_cooldown_days?: number;
           winback_min_historical_orders?: number;
+          survey_sequence_config?: Json | null;
         };
         Update: {
           cron_url?: string | null;
@@ -149,6 +151,7 @@ export type Database = {
           inactivity_days_threshold?: number;
           winback_cooldown_days?: number;
           winback_min_historical_orders?: number;
+          survey_sequence_config?: Json | null;
         };
         Relationships: [];
       };
@@ -426,6 +429,8 @@ export type Database = {
           zenvia_message_id: string | null;
           retry_count: number;
           email: string | null;
+          survey_step: number;
+          answers: Json;
         };
         Insert: {
           answered_at?: string | null;
@@ -457,6 +462,8 @@ export type Database = {
           zenvia_message_id?: string | null;
           retry_count?: number;
           email?: string | null;
+          survey_step?: number;
+          answers?: Json;
         };
         Update: {
           answered_at?: string | null;
@@ -488,6 +495,8 @@ export type Database = {
           zenvia_message_id?: string | null;
           retry_count?: number;
           email?: string | null;
+          survey_step?: number;
+          answers?: Json;
         };
         Relationships: [
           {

@@ -440,9 +440,9 @@ export class SurveyRetryService {
                 ? category === "winback" && survey.invoice_date
                   ? formatLocalizedDate(survey.invoice_date)
                   : formatLocalizedDate(
-                      (survey as { dispatch_date?: string | null })
-                        .dispatch_date || getBrazilDateString(now),
-                    )
+                    (survey as { dispatch_date?: string | null })
+                      .dispatch_date || getBrazilDateString(now),
+                  )
                 : formatLocalizedDate(survey.invoice_date);
 
               const vars = buildTemplateVariables({

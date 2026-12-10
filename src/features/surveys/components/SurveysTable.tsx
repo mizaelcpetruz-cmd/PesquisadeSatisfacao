@@ -16,6 +16,7 @@ import { formatDisplayPhone } from "@/core/utils/phone.utils";
 import {
   getSurveyDispatchCategory,
   getSurveyDispatchCategoryLabel,
+  isSurveyAnswered,
   type SurveyRecord,
 } from "../types";
 
@@ -116,11 +117,11 @@ export function SurveysTable({
                   </TableCell>
                   <TableCell>
                     <StatusBadge
-                      status={s.status === "answered" && s.score == null ? "sent" : s.status}
+                      status={s.status === "answered" && !isSurveyAnswered(s) ? "sent" : s.status}
                     />
                   </TableCell>
                   <TableCell>
-                    <ScoreBadge score={s.score} />
+                    <ScoreBadge score={s.score} answers={s.answers} />
                   </TableCell>
                   <TableCell className="max-w-[200px] text-xs">
                     {s.comment ? (

@@ -12,7 +12,7 @@ services:
       - PORT=4046
       - TRUST_PROXY=true
       - TRUSTED_PROXY_HEADER=x-forwarded-for
-      - ZENVIA_WEBHOOK_REQUIRE_SIGNATURE=true
+      - ZENVIA_WEBHOOK_REQUIRE_SIGNATURE=${ZENVIA_WEBHOOK_REQUIRE_SIGNATURE:-true}
       - ENABLE_INTERNAL_CRON_SCHEDULER=false
 
   scheduler:

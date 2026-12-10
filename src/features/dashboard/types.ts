@@ -35,6 +35,7 @@ export interface CategoryMetrics {
   recurrenceRevenue: number;
   recurrenceRate: number;
   recentRecurrences: RecurrenceConversionItem[];
+  questionAverages: Array<{ label: string; average: number | null; count: number }>;
   scoreDistribution: Array<{ score: string; Quantidade: number }>;
   npsCategories: Array<{ name: string; value: number; color: string }>;
   timelineData: Array<{

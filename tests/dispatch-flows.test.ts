@@ -38,6 +38,7 @@ import { RelationshipProcessorService } from "@/server/services/relationship-pro
 import { SurveyRetryService } from "@/server/services/survey-retry.service";
 import { handleCampaignClickRequest } from "@/routes/api/public/campanha/acesso";
 import { generateSurveyToken } from "@/core/security/survey-token";
+import { Route as ZenviaWebhookRoute } from "@/routes/api/public/zenvia/webhook";
 
 /**
  * Configurable SAP Service Layer HTTP mock intercepting `globalThis.fetch`
@@ -860,5 +861,300 @@ describe("Item 11 — Eventos de clique em estrutura própria (campaign_click_ev
     const surveyRow = mockSupabase.tables.surveys[0];
     assert.equal(surveyRow.comment, "Comentário original intacto");
     assert.equal(surveyRow.answered_at, null);
+  });
+});
+
+describe("Pesquisa de satisfação em sequência (6 perguntas)", () => {
+  const phone = "5591988887777";
+  let messageSeq = 0;
+
+  async function replyContent(
+    content: Record<string, unknown>,
+  ): Promise<string | null> {
+    process.env.ZENVIA_WEBHOOK_SECRET = "webhook-secret-with-at-least-32-chars-0123456789";
+    const before = zenviaState.sentCalls.length;
+    const handlers = (ZenviaWebhookRoute.options as any).server.handlers;
+    const res: Response = await handlers.POST({
+      request: new Request("https://nps.example.com/api/public/zenvia/webhook", {
+        method: "POST",
+        headers: { "x-zenvia-token": process.env.ZENVIA_WEBHOOK_SECRET },
+        body: JSON.stringify({
+          id: `seq-${++messageSeq}`,
+          type: "MESSAGE",
+          direction: "IN",
+          channel: "whatsapp",
+          message: { from: phone, direction: "IN", contents: [content] },
+        }),
+      }),
+    });
+    assert.equal(res.status, 200);
+    return zenviaState.sentCalls.slice(before).at(-1)?.text ?? null;
+  }
+
+  async function reply(text: string): Promise<string | null> {
+    return replyContent({ type: "text", text });
+  }
+
+  function startSurvey(templateName = "[6 PERGUNTAS] Saudação") {
+    mockSupabase.reset();
+    zenviaState.reset();
+    mockSupabase.tables.message_templates.push({ id: "tpl", name: templateName, type: "pesquisa" });
+    mockSupabase.tables.surveys.push({
+      id: "survey-seq",
+      card_code: "C001",
+      phone: `+${phone}`,
+      status: "sent",
+      sent_at: new Date().toISOString(),
+      template_id: "tpl",
+      environment: "production",
+      score: null,
+      comment: null,
+      answered_at: null,
+      survey_step: 0,
+      answers: {},
+    });
+    return () => mockSupabase.tables.surveys[0];
+  }
+
+  test("faz as 6 perguntas em ordem, repete a inválida e guarda nota e comentário", async () => {
+    const survey = startSurvey();
+    assert.equal(await reply("Olá! Nosso atendimento é das 8h às 18h."), null);
+    assert.match((await reply("OK"))!, /Pergunta 1 de 6/);
+    assert.match((await reply("muito bom"))!, /Não entendi[^]*Pergunta 1 de 6/);
+    assert.match((await reply("10"))!, /Pergunta 2 de 6/);
+    assert.match((await reply("nota 4"))!, /Pergunta 3 de 6/);
+    assert.match((await reply("9/10"))!, /Pergunta 4 de 6/);
+    assert.match((await reply("8"))!, /Pergunta 5 de 6/);
+    assert.match((await reply("0"))!, /Pergunta 6 de 6/);
+    assert.match((await reply("7"))!, /o que aconteceu/);
+    assert.match((await reply("Atrasou 3 dias e quase tive que cancelar"))!, /Agradecemos/);
+    assert.equal(await reply("obrigado"), null);
+
+    assert.equal(survey().status, "answered");
+    assert.equal(survey().score, null);
+    assert.equal(survey().comment, "Atrasou 3 dias e quase tive que cancelar");
+    assert.deepEqual(survey().answers, {
+      produto: 10,
+      entrega: 4,
+      recebimento: 9,
+      atendimento: 8,
+      faturamento: null,
+      pagamento: 7,
+    });
+  });
+
+  test("só notas altas encerram com agradecimento, sem pedir comentário", async () => {
+    startSurvey();
+    await reply("sim");
+    for (let i = 0; i < 5; i++) await reply("9");
+    assert.match((await reply("10"))!, /Muito obrigado/);
+  });
+
+  test("falha ao enviar a próxima pergunta não perde a vez do cliente", async () => {
+    const survey = startSurvey();
+    await reply("ok");
+    zenviaState.shouldFailSend = true;
+    await reply("9");
+    assert.equal(survey().survey_step, 1);
+    zenviaState.shouldFailSend = false;
+    assert.match((await reply("9"))!, /Pergunta 2 de 6/);
+  });
+
+  test("SAIR no meio interrompe a pesquisa", async () => {
+    startSurvey();
+    await reply("ok");
+    assert.match((await reply("SAIR"))!, /descadastrado/);
+    assert.equal(await reply("9"), null);
+  });
+
+  test("modelo antigo continua com nota única de 0 a 10", async () => {
+    const survey = startSurvey("Pesquisa NPS Inicial");
+    await reply("9");
+    assert.equal(survey().score, 9);
+    assert.equal(survey().survey_step, 0);
+  });
+
+  test("usa os textos customizados das 6 perguntas salvos em app_settings no fluxo real do webhook", async () => {
+    startSurvey();
+    mockSupabase.tables.app_settings[0].survey_sequence_config = {
+      questions: [
+        { key: "produto", label: "Sabor e qualidade", text: "Pergunta customizada 1: o produto chegou perfeito?" },
+        { key: "entrega", label: "Entrega", text: "Pergunta customizada 2: a entrega foi no prazo?" },
+        { key: "recebimento", label: "Recebimento", text: "Pergunta customizada 3: embalagem ok?" },
+        { key: "atendimento", label: "Comercial", text: "Pergunta customizada 4: atendimento ok?" },
+        { key: "faturamento", label: "Nota fiscal", text: "Pergunta customizada 5: NF correta?" },
+        { key: "pagamento", label: "Pagamento", text: "Pergunta customizada 6: pagamento ok?" },
+      ],
+      scaleHint: "Dê uma nota de 1 a 10 (ou 0 se não se aplica).",
+      commentRequest: "Conte para a Petruz o que podemos melhorar.",
+      thanksPositive: "Obrigado customizado positivo!",
+      thanksImprove: "Obrigado customizado pós-comentário!",
+    };
+
+    const q1 = await reply("OK");
+    assert.match(q1!, /Pergunta customizada 1: o produto chegou perfeito\?/);
+    assert.match(q1!, /Dê uma nota de 1 a 10/);
+
+    for (let i = 0; i < 5; i++) await reply("10");
+    const finalReply = await reply("9");
+    assert.equal(finalReply, "Obrigado customizado positivo!");
+  });
+
+  test("filtro semanal resolveDateRange e opt-out em disparo de teste (card_code TESTE) não altera SAP", async () => {
+    const { resolveDateRange } = await import("../src/core/utils/date.utils.ts");
+    const weekRange = resolveDateRange("week", "2026-W50");
+    assert.match(weekRange.from, /^\d{4}-\d{2}-\d{2}$/);
+    assert.match(weekRange.to, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(weekRange.from <= weekRange.to);
+
+    const survey = startSurvey();
+    survey().card_code = "TESTE";
+    const out = await reply("SAIR");
+    assert.match(out!, /descadastrado/);
+    assert.match(survey().comment ?? "", /TESTE/);
+  });
+
+  test("inicia a pesquisa ao receber clique no botão Começar da Zenvia (com payload nps_comecar) e mantém as 6 perguntas uma por vez", async () => {
+    const survey = startSurvey();
+    const q1 = await replyContent({
+      type: "text",
+      text: "Começar",
+      payload: "nps_comecar",
+    });
+    assert.match(q1!, /Pergunta 1 de 6/);
+    assert.equal(survey().survey_step, 1);
+
+    // Continua enviando uma pergunta por vez após cada nota
+    assert.match((await reply("10"))!, /Pergunta 2 de 6/);
+    assert.match((await reply("9"))!, /Pergunta 3 de 6/);
+    assert.match((await reply("8"))!, /Pergunta 4 de 6/);
+    assert.match((await reply("9"))!, /Pergunta 5 de 6/);
+    assert.match((await reply("10"))!, /Pergunta 6 de 6/);
+    assert.match((await reply("10"))!, /Muito obrigado/);
+    assert.equal(survey().status, "answered");
+  });
+
+  test("reconhece botão por payload mesmo com rótulo diferente e mantém compatibilidade com textos sim e começar", async () => {
+    // 1. Botão com payload nps_comecar e rótulo diferente
+    startSurvey();
+    const byPayload = await replyContent({
+      type: "text",
+      text: "Avaliar meu pedido",
+      payload: "nps_comecar",
+    });
+    assert.match(byPayload!, /Pergunta 1 de 6/);
+
+    // 2. Botão estruturado (type: "button")
+    startSurvey();
+    const byStructuredBtn = await replyContent({
+      type: "button",
+      button: { text: "Começar", payload: "nps_comecar" },
+    });
+    assert.match(byStructuredBtn!, /Pergunta 1 de 6/);
+
+    // 3. Compatibilidade com respostas de texto: "sim" e "começar"
+    startSurvey();
+    assert.match((await reply("sim"))!, /Pergunta 1 de 6/);
+
+    startSurvey();
+    assert.match((await reply("começar"))!, /Pergunta 1 de 6/);
+
+    // 4. Botão de descadastro via payload
+    const surveyOptOut = startSurvey();
+    surveyOptOut().card_code = "TESTE";
+    const optOutMsg = await replyContent({
+      type: "text",
+      text: "Não quero receber",
+      payload: "nps_sair",
+    });
+    assert.match(optOutMsg!, /descadastrado/);
+  });
+
+  test("ignora bloco type=json no webhook oficial da Zenvia v2 e reconhece botões COMEÇAR e SAIR (incluindo event.message)", async () => {
+    const survey = startSurvey();
+    process.env.ZENVIA_WEBHOOK_SECRET = "webhook-secret-with-at-least-32-chars-0123456789";
+    const handlers = (ZenviaWebhookRoute.options as any).server.handlers;
+
+    const beforeStart = zenviaState.sentCalls.length;
+    const resStart: Response = await handlers.POST({
+      request: new Request("https://nps.example.com/api/public/zenvia/webhook", {
+        method: "POST",
+        headers: { "x-zenvia-token": process.env.ZENVIA_WEBHOOK_SECRET },
+        body: JSON.stringify({
+          id: `seq-${++messageSeq}`,
+          type: "MESSAGE",
+          direction: "IN",
+          channel: "WHATSAPP",
+          event: {
+            message: {
+              id: "msg-btn-comecar",
+              from: phone,
+              direction: "IN",
+              channel: "WHATSAPP",
+              contents: [
+                { type: "json", payload: { visitor: { firstName: "Maria" } } },
+                { type: "text", text: "COMEÇAR", payload: "nps_comecar" },
+              ],
+            },
+          },
+        }),
+      }),
+    });
+    assert.equal(resStart.status, 200);
+    assert.match(zenviaState.sentCalls.slice(beforeStart).at(-1)?.text ?? "", /Pergunta 1 de 6/);
+    assert.equal(survey().survey_step, 1);
+
+    // Botão SAIR oficial com bloco json antes
+    const surveyOptOut = startSurvey();
+    surveyOptOut().card_code = "TESTE";
+    const beforeSair = zenviaState.sentCalls.length;
+    const resSair: Response = await handlers.POST({
+      request: new Request("https://nps.example.com/api/public/zenvia/webhook", {
+        method: "POST",
+        headers: { "x-zenvia-token": process.env.ZENVIA_WEBHOOK_SECRET },
+        body: JSON.stringify({
+          id: `seq-${++messageSeq}`,
+          type: "MESSAGE",
+          direction: "IN",
+          channel: "WHATSAPP",
+          message: {
+            id: "msg-btn-sair",
+            from: phone,
+            direction: "IN",
+            channel: "WHATSAPP",
+            contents: [
+              { type: "json", payload: { visitor: { firstName: "Maria" } } },
+              { type: "text", text: "SAIR", payload: "nps_sair" },
+            ],
+          },
+        }),
+      }),
+    });
+    assert.equal(resSair.status, 200);
+    assert.match(zenviaState.sentCalls.slice(beforeSair).at(-1)?.text ?? "", /descadastrado/);
+    assert.match(surveyOptOut().comment ?? "", /OPT-OUT VIA WHATSAPP/);
+  });
+
+  test("valida variáveis do template Zenvia contra nome, cliente, numero_nf e data", async () => {
+    const { validateZenviaNpsTemplate } = await import(
+      "../src/features/templates/zenvia-validation.ts"
+    );
+
+    const validResult = validateZenviaNpsTemplate({
+      zenviaText: "Olá {{nome}} da {{cliente}}, NF {{numero_nf}} em {{data}}.",
+      buttons: [
+        { type: "QUICK_REPLY", text: "COMEÇAR", payload: "nps_comecar" },
+        { type: "QUICK_REPLY", text: "SAIR", payload: "nps_sair" },
+      ],
+    });
+    assert.deepEqual(validResult.incompatibleVariables, []);
+    assert.equal(validResult.hasStartButton, true);
+    assert.equal(validResult.hasOptOutButton, true);
+
+    const invalidResult = validateZenviaNpsTemplate({
+      zenviaText: "Olá {{1}}, pedido {{numero_pedido}} da {{nome}}.",
+    });
+    assert.deepEqual(invalidResult.incompatibleVariables, ["1", "numero_pedido"]);
+    assert.equal(invalidResult.hasPositionalVariables, true);
   });
 });

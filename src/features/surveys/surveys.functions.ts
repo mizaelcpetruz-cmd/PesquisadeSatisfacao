@@ -23,8 +23,12 @@ import { getNormalizedCategory, isTemplateActive } from "@/features/templates/ty
 // In-flight concurrency lock to prevent overlapping dispatches per user (Item 20)
 const activeDispatchers = new Set<string>();
 
+const PG_UUID_REGEX =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const pgUuid = (msg = "ID inválido") => z.string().regex(PG_UUID_REGEX, msg);
+
 const SendSchema = z.object({
-  templateId: z.string().uuid("Template ID inválido"),
+  templateId: pgUuid("Template ID inválido"),
   sales: z
     .array(
       z.object({
@@ -112,9 +116,16 @@ export const sendSurveys = createServerFn({ method: "POST" })
 
       const baseUrl = getSafeBaseUrl(getRequest());
 
+      // Limita a busca de devoluções (CreditNotes) à menor data das NFs do lote para evitar timeout no SAP
+      const validSaleDates = data.sales
+        .map((s) => formatInvoiceDateUTC(s.docDate))
+        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .sort();
+      const creditNotesFromDate = validSaleDates[0] || undefined;
+
       // Carregar devoluções (CreditNotes) e mapa de vendedores oficiais do SAP
       const [returnedDocEntries, salesPersonsMap] = await Promise.all([
-        fetchReturnedInvoiceDocEntries(),
+        fetchReturnedInvoiceDocEntries(creditNotesFromDate),
         getSalesPersonsMap(),
       ]);
 
@@ -273,7 +284,7 @@ export const sendSurveys = createServerFn({ method: "POST" })
           };
 
           let fRes = await supabaseAdmin.from("surveys").insert(failedPayload as any);
-          if (fRes.error && fRes.error.code === "PGRST204") {
+          if (fRes.error && (fRes.error.code === "PGRST204" || fRes.error.code === "42703")) {
             delete failedPayload.bpl_name;
             delete failedPayload.bpl_id;
             fRes = await supabaseAdmin.from("surveys").insert(failedPayload as any);
@@ -328,7 +339,10 @@ export const sendSurveys = createServerFn({ method: "POST" })
           .select("id")
           .single();
 
-        if (insertRes.error && insertRes.error.code === "PGRST204") {
+        if (
+          insertRes.error &&
+          (insertRes.error.code === "PGRST204" || insertRes.error.code === "42703")
+        ) {
           delete surveyPayload.bpl_name;
           delete surveyPayload.bpl_id;
           insertRes = await supabaseAdmin
@@ -508,7 +522,7 @@ export const logCsvExport = createServerFn({ method: "POST" })
   });
 
 const ResendSchema = z.object({
-  surveyId: z.string().uuid("Survey ID inválido"),
+  surveyId: pgUuid("Survey ID inválido"),
 });
 
 /**
@@ -956,7 +970,7 @@ export const resolveStalePendingSurvey = createServerFn({ method: "POST" })
   .validator((input: unknown) =>
     z
       .object({
-        surveyId: z.string().uuid("ID de pesquisa inválido"),
+        surveyId: pgUuid("ID de pesquisa inválido"),
         resolution: z.enum(["mark_sent", "release_for_retry"]),
       })
       .parse(input),
