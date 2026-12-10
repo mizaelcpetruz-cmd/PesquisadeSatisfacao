@@ -23,7 +23,7 @@ RUN (npm ci --omit=dev || npm install --omit=dev --no-audit --no-fund) && npm ca
 
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/scripts ./scripts
-RUN chown -R node:node /app
+RUN chown node:node /app
 
 USER node
 
