@@ -37,6 +37,10 @@ export function isSurveyAnswered(s: SurveyRecord): boolean {
   return s.status === "answered" && (s.score != null || isSequenceFinished(s.answers));
 }
 
+export function isTestSurvey(s: Pick<SurveyRecord, "environment" | "card_code">): boolean {
+  return s.environment === "test" || (s.card_code ?? "").toUpperCase() === "TESTE";
+}
+
 export type SurveyDispatchCategory = "nps" | "winback" | "birthday" | "campaigns";
 
 export function getSurveyDispatchCategory(s: SurveyRecord): SurveyDispatchCategory {

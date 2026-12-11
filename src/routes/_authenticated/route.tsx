@@ -71,7 +71,7 @@ type NavItem = {
 const NAV_NPS: NavItem[] = [
   { to: "/", label: "Painel Geral", icon: BarChart3 },
   { to: "/vendas", label: "Envio manual", icon: FileText },
-  { to: "/pesquisas", label: "Pesquisas Realizadas", icon: ClipboardList },
+  { to: "/pesquisas", label: "Consultar Pesquisas", icon: ClipboardList },
 ];
 
 const NAV_DISPATCH: NavItem[] = [

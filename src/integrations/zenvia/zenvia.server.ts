@@ -6,6 +6,7 @@ import { getZenviaConfig } from "@/core/config/zenvia.config";
 import { generateSurveyToken } from "@/core/security/survey-token";
 import type {
   SendWhatsAppTextOptions,
+  SendWhatsAppButtonsOptions,
   SendWhatsAppTemplateOptions,
   ZenviaResponse,
 } from "./zenvia.types";
@@ -167,6 +168,45 @@ export async function sendWhatsAppTemplate(
           type: "template",
           templateId: opts.templateId,
           fields: cleanFields,
+        },
+      ],
+    }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as ZenviaResponse;
+  if (!res.ok || !data.id) {
+    throw new Error(
+      `Zenvia falhou (${res.status}): ${data.code ?? ""} ${data.message ?? JSON.stringify(data)}`,
+    );
+  }
+  return { id: data.id };
+}
+
+/**
+ * Sends an interactive WhatsApp Quick-Reply Buttons message via Zenvia API v2 (within 24h window).
+ */
+export async function sendWhatsAppButtons(
+  opts: SendWhatsAppButtonsOptions,
+): Promise<{ id: string }> {
+  const env = await getValidZenviaEnv();
+  const res = await fetch("https://api.zenvia.com/v2/channels/whatsapp/messages", {
+    method: "POST",
+    headers: {
+      "X-API-TOKEN": env.token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: env.from,
+      to: opts.to,
+      contents: [
+        {
+          type: "button",
+          body: opts.body,
+          ...(opts.footer ? { footer: opts.footer } : {}),
+          buttons: opts.buttons.map((b) => ({
+            id: b.id,
+            title: b.title.slice(0, 20),
+          })),
         },
       ],
     }),

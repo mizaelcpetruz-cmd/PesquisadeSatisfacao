@@ -3,6 +3,13 @@ export interface SendWhatsAppTextOptions {
   text: string;
 }
 
+export interface SendWhatsAppButtonsOptions {
+  to: string;
+  body: string;
+  buttons: Array<{ id: string; title: string }>;
+  footer?: string;
+}
+
 export interface SendWhatsAppTemplateOptions {
   to: string;
   templateId: string;

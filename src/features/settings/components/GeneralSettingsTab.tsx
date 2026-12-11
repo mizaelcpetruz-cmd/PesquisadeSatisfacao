@@ -131,7 +131,7 @@ export function GeneralSettingsTab({ form, subgroups, onChange }: GeneralSetting
             />
             <p className="text-xs text-muted-foreground">
               Registros em status <code>pending</code> há mais tempo que este limite aparecem na
-              lista de conciliação manual em <strong>Pesquisas Realizadas</strong>.
+              lista de conciliação manual em <strong>Consultar Pesquisas</strong>.
             </p>
           </div>
         </CardContent>

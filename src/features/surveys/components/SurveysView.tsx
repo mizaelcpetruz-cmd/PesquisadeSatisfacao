@@ -47,11 +47,17 @@ import {
   getSurveyDispatchCategory,
   getSurveyDispatchCategoryLabel,
   isSurveyAnswered,
+  isTestSurvey,
   type SurveyDispatchCategory,
   type SurveyRecord,
   type StalePendingSurveyItem,
 } from "../types";
-import { SURVEY_QUESTIONS } from "../sequence";
+import {
+  DEFAULT_SURVEY_SEQUENCE_CONFIG,
+  averageScore,
+  extractSurveySequenceConfig,
+  scoredAnswers,
+} from "../sequence";
 
 export function SurveysView() {
   const [hasFiltered, setHasFiltered] = useState(false);
@@ -66,12 +72,13 @@ export function SurveysView() {
   const [from, setFrom] = useState(() => getBrazilDateString());
   const [to, setTo] = useState(() => getBrazilDateString());
 
-  // Search, Branch and Category Filter State
+  // Search, Branch, Category and Origin Filter State
   const [draftSearch, setDraftSearch] = useState("");
   const [draftBplFilter, setDraftBplFilter] = useState("all");
   const [draftCategoryFilter, setDraftCategoryFilter] = useState<"all" | SurveyDispatchCategory>(
     "all",
   );
+  const [draftOriginFilter, setDraftOriginFilter] = useState<"all" | "production" | "test">("all");
 
   const [appliedFilters, setAppliedFilters] = useState<{
     granularity: Granularity | "all";
@@ -79,12 +86,14 @@ export function SurveysView() {
     search: string;
     bplFilter: string;
     categoryFilter: "all" | SurveyDispatchCategory;
+    originFilter: "all" | "production" | "test";
   }>({
     granularity: "day",
     range: null,
     search: "",
     bplFilter: "all",
     categoryFilter: "all",
+    originFilter: "all",
   });
 
   const [resendingId, setResendingId] = useState<string | null>(null);
@@ -193,9 +202,9 @@ export function SurveysView() {
     }
   };
 
-  // 1. Fetch Environment & Surveys from Supabase
+  // 1. Fetch Environment, Sequence Config & Surveys from Supabase (includes test dispatches so operator sees what was a test)
   const {
-    data: surveys = [],
+    data: surveysData,
     isLoading,
     refetch,
     isFetching,
@@ -204,21 +213,29 @@ export function SurveysView() {
     queryFn: async () => {
       const { data: settings } = await supabase
         .from("app_settings")
-        .select("current_environment")
+        .select("*")
         .eq("id", 1)
         .maybeSingle();
-      const currentEnv = settings?.current_environment || "test";
+      const settingsObj = (settings ?? null) as Record<string, unknown> | null;
+      const currentEnv = (settingsObj?.current_environment as string) || "test";
+      const sequenceConfig = extractSurveySequenceConfig(settingsObj);
 
       const { data, error } = await supabase
         .from("surveys")
         .select("*, message_templates(id, name, type)")
-        .eq("environment", currentEnv)
+        .or(`environment.eq.${currentEnv},environment.eq.test,card_code.eq.TESTE`)
         .order("created_at", { ascending: false });
 
       if (error) throw new Error(error.message);
-      return (data ?? []) as SurveyRecord[];
+      return {
+        surveys: (data ?? []) as SurveyRecord[],
+        sequenceConfig,
+      };
     },
   });
+
+  const surveys = surveysData?.surveys ?? [];
+  const sequenceConfig = surveysData?.sequenceConfig ?? DEFAULT_SURVEY_SEQUENCE_CONFIG;
 
   // 2. Extract unique branch numbers for branch filter
   const branchOptions = Array.from(new Set(surveys.map((s) => String(s.bpl_id ?? 1)))).sort(
@@ -249,6 +266,7 @@ export function SurveysView() {
       search: draftSearch.trim(),
       bplFilter: draftBplFilter,
       categoryFilter: draftCategoryFilter,
+      originFilter: draftOriginFilter,
     });
     setHasFiltered(true);
   };
@@ -259,12 +277,14 @@ export function SurveysView() {
     setDraftSearch("");
     setDraftBplFilter("all");
     setDraftCategoryFilter("all");
+    setDraftOriginFilter("all");
     setAppliedFilters({
       granularity: "day",
       range: null,
       search: "",
       bplFilter: "all",
       categoryFilter: "all",
+      originFilter: "all",
     });
     setStatusTab("all");
     setHasFiltered(false);
@@ -273,6 +293,10 @@ export function SurveysView() {
   // 3. Filter in memory based on applied date range, category, search query, branch and status tab
   const dateAndSearchFiltered = surveys.filter((s) => {
     if (!hasFiltered) return false;
+
+    // Origin filter (Produção vs Envio de Teste)
+    if (appliedFilters.originFilter === "test" && !isTestSurvey(s)) return false;
+    if (appliedFilters.originFilter === "production" && isTestSurvey(s)) return false;
 
     // Dispatch Category filter (NPS, Dias sem Comprar, Aniversário, Outras Campanhas)
     if (appliedFilters.categoryFilter !== "all") {
@@ -347,6 +371,7 @@ export function SurveysView() {
 
     const headers = [
       "Data e Horário",
+      "Origem",
       "Tipo de Disparo",
       "NF",
       "Filial",
@@ -355,27 +380,36 @@ export function SurveysView() {
       "Contato",
       "Telefone (WhatsApp)",
       "Status",
-      "Nota",
-      ...SURVEY_QUESTIONS.map((q) => q.label),
+      "Nota / Média",
+      ...sequenceConfig.questions.map((q) => q.label),
       "Comentário / Detalhes de Erro",
       "Vendedor",
     ];
 
-    const rows = tabFiltered.map((s) => [
-      new Date(s.created_at).toLocaleString("pt-BR", { timeZone: "America/Belem" }),
-      `"${getSurveyDispatchCategoryLabel(getSurveyDispatchCategory(s))}"`,
-      s.sap_doc_num ?? "",
-      s.bpl_id ?? 1,
-      s.card_code ?? "",
-      `"${(s.card_name || "").replace(/"/g, '""')}"`,
-      `"${(s.contact_name || "").replace(/"/g, '""')}"`,
-      s.phone ?? "",
-      s.status,
-      s.score ?? "",
-      ...SURVEY_QUESTIONS.map((q) => s.answers?.[q.key] ?? ""),
-      `"${(s.comment || s.error_message || "").replace(/"/g, '""')}"`,
-      `"${(s.salesperson_name || "").replace(/"/g, '""')}"`,
-    ]);
+    const rows = tabFiltered.map((s) => {
+      const scored = scoredAnswers(s.answers, sequenceConfig);
+      const avg = averageScore(scored.map((a) => a.score));
+      const scoreOrAvg = s.score ?? (avg != null ? avg : "");
+      return [
+        new Date(s.created_at).toLocaleString("pt-BR", { timeZone: "America/Belem" }),
+        isTestSurvey(s) ? "Envio de Teste" : "Produção",
+        `"${getSurveyDispatchCategoryLabel(getSurveyDispatchCategory(s))}"`,
+        s.sap_doc_num ?? "",
+        s.bpl_id ?? 1,
+        s.card_code ?? "",
+        `"${(s.card_name || "").replace(/"/g, '""')}"`,
+        `"${(s.contact_name || "").replace(/"/g, '""')}"`,
+        s.phone ?? "",
+        s.status,
+        scoreOrAvg,
+        ...sequenceConfig.questions.map((q) => {
+          const val = s.answers?.[q.key];
+          return val === null ? "N/A" : (val ?? "");
+        }),
+        `"${(s.comment || s.error_message || "").replace(/"/g, '""')}"`,
+        `"${(s.salesperson_name || "").replace(/"/g, '""')}"`,
+      ];
+    });
 
     const csvContent = "\uFEFF" + [headers.join(";"), ...rows.map((e) => e.join(";"))].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
@@ -409,7 +443,7 @@ export function SurveysView() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Pesquisas Realizadas</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Consultar Pesquisas</h1>
           <p className="text-sm text-muted-foreground">
             Consulte todos os envios e pesquisas realizados via WhatsApp (NPS, Dias sem Comprar,
             Mensagens de Aniversário e Outras Campanhas), acompanhe feedbacks e reenvie falhas.
@@ -548,11 +582,31 @@ export function SurveysView() {
       <Card className="shadow-sm border-border/60">
         <CardHeader className="pb-3 border-b border-border/40">
           <CardTitle className="text-base font-semibold">
-            Parâmetros de Consulta de Pesquisas Realizadas
+            Parâmetros de Consulta de Pesquisas
           </CardTitle>
         </CardHeader>
         <CardContent className="pt-4 space-y-4">
           <div className="flex flex-wrap items-end gap-3">
+            {/* Origin Selector (Produção vs Envio de Teste) */}
+            <div className="space-y-1 w-full sm:w-auto">
+              <Label className="text-xs text-muted-foreground">Origem</Label>
+              <Select
+                value={draftOriginFilter}
+                onValueChange={(val) =>
+                  setDraftOriginFilter(val as "all" | "production" | "test")
+                }
+              >
+                <SelectTrigger className="w-full sm:w-[160px] h-9">
+                  <SelectValue placeholder="Todas as Origens" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todas as Origens</SelectItem>
+                  <SelectItem value="production">Produção</SelectItem>
+                  <SelectItem value="test">Envio de Teste</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
             {/* Dispatch Category Selector */}
             <div className="space-y-1 w-full sm:w-auto">
               <Label className="text-xs text-muted-foreground">Tipo de Disparo</Label>
@@ -799,6 +853,7 @@ export function SurveysView() {
           {/* Table */}
           <SurveysTable
             surveys={tabFiltered}
+            sequenceConfig={sequenceConfig}
             onResend={handleResend}
             resendingId={resendingId}
             onRefreshContact={handleRefreshContact}

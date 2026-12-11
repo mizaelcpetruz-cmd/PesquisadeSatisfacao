@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import crypto from "crypto";
 import { isHighEntropySecret, getSafeBaseUrl } from "@/core/config/env.server";
 import { DEFAULT_EMAIL_BODY, renderEmailTemplate, sendEmail } from "@/integrations/email";
-import { sendWhatsAppText } from "@/integrations/zenvia/zenvia.server";
+import { sendWhatsAppButtons, sendWhatsAppText } from "@/integrations/zenvia/zenvia.server";
 import type {
   ZenviaWebhookEventPayload,
   ZenviaWebhookMessage,
@@ -554,19 +554,30 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
             }
 
             // Só avança se nenhuma outra mensagem do cliente tiver avançado a pesquisa antes
-            const { data: advanced, error: advanceErr } = await supabaseAdmin
-              .from("surveys")
-              .update({
-                survey_step: move.step,
-                answers: move.answers,
-                ...(move.comment ? { comment: move.comment.slice(0, 2000) } : {}),
-                ...(move.finished
-                  ? { status: "answered", answered_at: new Date().toISOString() }
-                  : {}),
-              })
-              .eq("id", target.id)
-              .eq("survey_step", surveyStep)
-              .select("id");
+            const stayedSameStep = move.step === surveyStep;
+            let advanced: Array<{ id: string }> | null = null;
+            let advanceErr: { message: string } | null = null;
+
+            if (stayedSameStep) {
+              // Ex.: cliente clicou no botão "Sim" do pedido de comentário; aguarda o texto sem sobrescrever nada
+              advanced = [{ id: target.id }];
+            } else {
+              const resAdv = await supabaseAdmin
+                .from("surveys")
+                .update({
+                  survey_step: move.step,
+                  answers: move.answers,
+                  ...(move.comment ? { comment: move.comment.slice(0, 2000) } : {}),
+                  ...(move.finished
+                    ? { status: "answered", answered_at: new Date().toISOString() }
+                    : {}),
+                })
+                .eq("id", target.id)
+                .eq("survey_step", surveyStep)
+                .select("id");
+              advanced = resAdv.data;
+              advanceErr = resAdv.error;
+            }
 
             if (advanceErr) {
               console.error("[WEBHOOK] Erro ao gravar resposta da pesquisa:", advanceErr.message);
@@ -578,7 +589,24 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
             );
 
             try {
-              const sendRes = await sendWhatsAppText({ to: from, text: move.reply });
+              let sendRes: { id: string };
+              if (move.replyButtons?.length) {
+                try {
+                  sendRes = await sendWhatsAppButtons({
+                    to: from,
+                    body: move.reply,
+                    buttons: move.replyButtons,
+                  });
+                } catch (btnErr) {
+                  console.warn(
+                    `[WEBHOOK] Botões interativos falharam na etapa ${move.step}, enviando texto simples:`,
+                    btnErr instanceof Error ? btnErr.message : btnErr,
+                  );
+                  sendRes = await sendWhatsAppText({ to: from, text: move.reply });
+                }
+              } else {
+                sendRes = await sendWhatsAppText({ to: from, text: move.reply });
+              }
               console.log(
                 `[WEBHOOK] Etapa ${move.step} enviada via Zenvia (messageId=${sendRes.id}, telefone=${maskedPhone}).`,
               );

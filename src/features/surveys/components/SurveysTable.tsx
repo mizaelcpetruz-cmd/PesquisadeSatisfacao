@@ -17,11 +17,14 @@ import {
   getSurveyDispatchCategory,
   getSurveyDispatchCategoryLabel,
   isSurveyAnswered,
+  isTestSurvey,
   type SurveyRecord,
 } from "../types";
+import type { SurveySequenceConfig } from "../sequence";
 
 interface SurveysTableProps {
   surveys: SurveyRecord[];
+  sequenceConfig?: SurveySequenceConfig;
   onResend?: (surveyId: string) => void;
   resendingId?: string | null;
   onRefreshContact?: (cardCode: string) => void;
@@ -30,6 +33,7 @@ interface SurveysTableProps {
 
 export function SurveysTable({
   surveys,
+  sequenceConfig,
   onResend,
   resendingId,
   onRefreshContact,
@@ -76,9 +80,19 @@ export function SurveysTable({
                     {formatLocalizedDateTime(s.created_at)}
                   </TableCell>
                   <TableCell className="whitespace-nowrap">
-                    <Badge variant="outline" className="text-[11px] font-medium">
-                      {getSurveyDispatchCategoryLabel(dispatchCategory)}
-                    </Badge>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Badge variant="outline" className="text-[11px] font-medium">
+                        {getSurveyDispatchCategoryLabel(dispatchCategory)}
+                      </Badge>
+                      {isTestSurvey(s) && (
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
+                        >
+                          Envio de Teste
+                        </Badge>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell className="font-semibold">{s.sap_doc_num ?? "—"}</TableCell>
                   <TableCell className="text-center font-mono font-medium text-sm">
@@ -121,7 +135,11 @@ export function SurveysTable({
                     />
                   </TableCell>
                   <TableCell>
-                    <ScoreBadge score={s.score} answers={s.answers} />
+                    <ScoreBadge
+                      score={s.score}
+                      answers={s.answers}
+                      sequenceConfig={sequenceConfig}
+                    />
                   </TableCell>
                   <TableCell className="max-w-[200px] text-xs">
                     {s.comment ? (

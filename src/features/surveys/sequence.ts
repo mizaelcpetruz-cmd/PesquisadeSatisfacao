@@ -61,8 +61,15 @@ export const DEFAULT_SEQUENCE_GREETING_BODY =
 
 const SCALE_HINT =
   "Responda de 1 (muito insatisfeito) a 10 (muito satisfeito), ou 0 se não se aplica.";
+export const COMMENT_YES_BUTTON_ID = "comment_yes";
+export const COMMENT_NO_BUTTON_ID = "comment_no";
+export const COMMENT_REPLY_BUTTONS: Array<{ id: string; title: string }> = [
+  { id: COMMENT_YES_BUTTON_ID, title: "Sim" },
+  { id: COMMENT_NO_BUTTON_ID, title: "Não" },
+];
+export const COMMENT_PROMPT_REPLY = "Pode digitar seu comentário abaixo, por favor:";
 const COMMENT_REQUEST =
-  'Obrigado pelas respostas! Você pode nos contar brevemente o que aconteceu ou o que podemos melhorar?\n\nSe preferir, responda "PREFIRO NÃO COMENTAR".';
+  "Obrigado pelas respostas! Você pode nos contar brevemente o que aconteceu ou o que podemos melhorar?\n\nToque em Sim para comentar ou em Não para encerrar.";
 const THANKS_POSITIVE =
   "Muito obrigado por avaliar sua experiência com a Petruz! Sua opinião nos ajuda a melhorar a cada pedido. Conte sempre conosco!";
 const THANKS_IMPROVE =
@@ -89,6 +96,7 @@ export interface SurveyMove {
   step: number;
   answers: SurveyAnswers;
   reply: string;
+  replyButtons?: Array<{ id: string; title: string }>;
   comment?: string;
   finished?: boolean;
 }
@@ -259,12 +267,34 @@ export function nextSurveyMove(
     }
     const hasLowScore = scoredAnswers(updated, config).some((a) => a.score <= LOW_SCORE_MAX);
     return hasLowScore
-      ? { step: COMMENT_STEP, answers: updated, reply: config.commentRequest, finished: true }
+      ? {
+          step: COMMENT_STEP,
+          answers: updated,
+          reply: config.commentRequest,
+          replyButtons: COMMENT_REPLY_BUTTONS,
+          finished: true,
+        }
       : { step: DONE_STEP, answers: updated, reply: config.thanksPositive, finished: true };
   }
 
-  if (step === COMMENT_STEP && text.trim()) {
-    const declined = /nao (quero )?comentar|^nao quero\W*$/.test(normalize(text));
+  if (step === COMMENT_STEP && (text.trim() || buttonPayload?.trim())) {
+    const cleanText = normalize(text);
+    const cleanPayload = normalize(buttonPayload || "");
+
+    const wantsToComment =
+      cleanPayload === COMMENT_YES_BUTTON_ID || /^(sim|s)$/i.test(cleanText);
+    if (wantsToComment) {
+      return {
+        step: COMMENT_STEP,
+        answers,
+        reply: COMMENT_PROMPT_REPLY,
+      };
+    }
+
+    const declined =
+      cleanPayload === COMMENT_NO_BUTTON_ID ||
+      /^(nao|n|nao comentar|prefiro nao comentar)$/.test(cleanText) ||
+      /nao (quero )?comentar|^nao quero\W*$/.test(cleanText);
     return {
       step: DONE_STEP,
       answers,

@@ -7,9 +7,10 @@
 import crypto from "node:crypto";
 
 export interface SentWhatsAppCall {
-  kind: "text" | "template";
+  kind: "text" | "template" | "buttons";
   to: string;
   text?: string;
+  buttons?: Array<{ id: string; title: string }>;
   templateId?: string;
   fields?: Record<string, string>;
 }
@@ -393,6 +394,26 @@ export async function sendWhatsAppText(params: { to: string; text: string }) {
   }
   zenviaState.sentCalls.push({ kind: "text", to: params.to, text: params.text });
   return { id: `zenvia-msg-${zenviaState.sentCalls.length}` };
+}
+
+export async function sendWhatsAppButtons(params: {
+  to: string;
+  body: string;
+  buttons: Array<{ id: string; title: string }>;
+}) {
+  if (zenviaState.sendDelayMs > 0) {
+    await new Promise((r) => setTimeout(r, zenviaState.sendDelayMs));
+  }
+  if (zenviaState.shouldFailSend) {
+    throw new Error(zenviaState.failMessage);
+  }
+  zenviaState.sentCalls.push({
+    kind: "buttons",
+    to: params.to,
+    text: params.body,
+    buttons: params.buttons,
+  });
+  return { id: `zenvia-btn-${zenviaState.sentCalls.length}` };
 }
 
 export async function sendWhatsAppTemplate(params: {

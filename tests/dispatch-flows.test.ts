@@ -1157,4 +1157,51 @@ describe("Pesquisa de satisfação em sequência (6 perguntas)", () => {
     assert.deepEqual(invalidResult.incompatibleVariables, ["1", "numero_pedido"]);
     assert.equal(invalidResult.hasPositionalVariables, true);
   });
+
+  test("envia botões Sim e Não no pedido de comentário e trata clique em Sim, Não e texto direto", async () => {
+    const { isTestSurvey } = await import("../src/features/surveys/types.ts");
+    assert.equal(isTestSurvey({ environment: "test", card_code: "C001" }), true);
+    assert.equal(isTestSurvey({ environment: "production", card_code: "TESTE" }), true);
+    assert.equal(isTestSurvey({ environment: "production", card_code: "C001" }), false);
+
+    // 1. Nota baixa envia pedido de comentário com botões Sim e Não -> clique em Sim -> comentário em texto
+    const surveySim = startSurvey();
+    await reply("COMEÇAR");
+    for (let i = 0; i < 5; i++) await reply("8");
+    const commentPrompt = await reply("4");
+    assert.match(commentPrompt!, /contar brevemente/);
+    const lastSent = zenviaState.sentCalls.at(-1);
+    assert.equal(lastSent?.kind, "buttons");
+    assert.deepEqual(lastSent?.buttons, [
+      { id: "comment_yes", title: "Sim" },
+      { id: "comment_no", title: "Não" },
+    ]);
+
+    const promptAfterSim = await replyContent({
+      type: "text",
+      text: "Sim",
+      payload: "comment_yes",
+    });
+    assert.match(promptAfterSim!, /Pode digitar seu comentário/);
+    assert.equal(surveySim().survey_step, 7);
+
+    const thanksAfterComment = await reply("A caixa chegou amassada.");
+    assert.match(thanksAfterComment!, /Agradecemos por nos contar/);
+    assert.equal(surveySim().comment, "A caixa chegou amassada.");
+    assert.equal(surveySim().survey_step, 8);
+
+    // 2. Clique em Não encerra sem comentário
+    const surveyNao = startSurvey();
+    await reply("COMEÇAR");
+    for (let i = 0; i < 5; i++) await reply("9");
+    await reply("5");
+    const thanksAfterNao = await replyContent({
+      type: "text",
+      text: "Não",
+      payload: "comment_no",
+    });
+    assert.match(thanksAfterNao!, /Agradecemos por nos contar/);
+    assert.equal(surveyNao().comment, null);
+    assert.equal(surveyNao().survey_step, 8);
+  });
 });
