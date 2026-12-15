@@ -76,12 +76,15 @@ const TEMPLATE_KIND_OPTIONS: Array<{
   },
 ];
 
+const DEFAULT_CAMPAIGN_ZENVIA_ID = "20bcda91-f1e8-4d1a-84f5-9a4103ce7e82";
+const DEFAULT_CAMPAIGN_ZENVIA_TEXT =
+  "Olá, {{cliente}}! A equipe Petruz passa para desejar {{mensagem}} para você.\n\nAgradecemos pela parceria de sempre!";
+
 const DEFAULT_BODY_BY_KIND: Record<SimpleTemplateKind, string> = {
   nps: DEFAULT_SEQUENCE_GREETING_BODY,
   aniversario: `Olá {{nome}}! A equipe Petruz deseja um feliz aniversário e um novo ciclo cheio de saúde, sucesso e realizações!
 Confira nossa homenagem especial: {{link_interacao}}`,
-  campanha: `Olá {{nome}}! Temos uma mensagem especial da Petruz para você e para a {{cliente}}.
-Confira os detalhes: {{link_interacao}}`,
+  campanha: "um Feliz Natal, repleto de paz, alegria e bons momentos",
   sair: `Você foi descadastrado com sucesso das nossas mensagens. Agradecemos sua atenção e parceria! Caso deseje voltar a receber no futuro, fale conosco.`,
 };
 
@@ -186,7 +189,7 @@ export function TemplateModal({
       setBody(DEFAULT_BODY_BY_KIND[defaultKind]);
       setIsDefault(false);
       setActive(true);
-      setZenviaTemplateId("");
+      setZenviaTemplateId(defaultKind === "campanha" ? DEFAULT_CAMPAIGN_ZENVIA_ID : "");
     }
   }, [editingTemplate, open, defaultKind]);
 
@@ -197,6 +200,7 @@ export function TemplateModal({
     if (!editingTemplate) {
       setName(DEFAULT_NAME_BY_KIND[nextKind]);
       setBody(DEFAULT_BODY_BY_KIND[nextKind]);
+      setZenviaTemplateId(nextKind === "campanha" ? DEFAULT_CAMPAIGN_ZENVIA_ID : "");
     }
   };
 
@@ -224,7 +228,10 @@ export function TemplateModal({
   };
 
   const selectedZenviaTemplate = zenviaTemplates.find((t) => t.id === zenviaTemplateId);
-  const usesMensagemField = Boolean(selectedZenviaTemplate?.fields?.includes("mensagem"));
+  const usesMensagemField = Boolean(
+    selectedZenviaTemplate?.fields?.includes("mensagem") ||
+      (kind === "campanha" && (!selectedZenviaTemplate || zenviaTemplateId === DEFAULT_CAMPAIGN_ZENVIA_ID)),
+  );
 
   const insertVariable = (variable: string) => {
     setBody((prev) =>
@@ -243,7 +250,9 @@ export function TemplateModal({
       ? []
       : kind === "nps"
         ? ["{{nome}}", "{{cliente}}", "{{numero_nf}}", "{{data}}"]
-        : ["{{nome}}", "{{cliente}}", "{{data}}", "{{link_interacao}}"];
+        : kind === "campanha"
+          ? ["{{cliente}}", "{{nome}}"]
+          : ["{{nome}}", "{{cliente}}", "{{data}}", "{{link_interacao}}"];
 
   const availableVars =
     kind === "sair"
@@ -458,9 +467,9 @@ export function TemplateModal({
 
                   {showPreview ? (
                     <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3.5 text-xs whitespace-pre-wrap leading-relaxed min-h-[118px] text-foreground">
-                      {usesMensagemField && selectedZenviaTemplate?.text
+                      {usesMensagemField
                         ? renderSamplePreview(
-                            selectedZenviaTemplate.text.replace(
+                            (selectedZenviaTemplate?.text || DEFAULT_CAMPAIGN_ZENVIA_TEXT).replace(
                               /\{\{\s*mensagem\s*\}\}/gi,
                               renderSamplePreview(body).replace(/[\r\n\t]+/g, " ").trim(),
                             ),
