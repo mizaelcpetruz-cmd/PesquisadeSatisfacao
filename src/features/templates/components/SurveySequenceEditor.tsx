@@ -475,7 +475,6 @@ export function SurveySequenceEditor({
                             </span>
                           ))}
                           , mas o Petruz Conecta envia apenas{" "}
-                          <code className="font-mono">nome</code>,{" "}
                           <code className="font-mono">cliente</code>,{" "}
                           <code className="font-mono">numero_nf</code> e{" "}
                           <code className="font-mono">data</code>.
@@ -485,7 +484,7 @@ export function SurveySequenceEditor({
                             Variáveis numéricas (<code className="font-mono">{`{{1}}`}</code>,{" "}
                             <code className="font-mono">{`{{2}}`}</code>) não são preenchidas
                             automaticamente: cadastre o template na Zenvia com nomes exatos como{" "}
-                            <code className="font-mono">{`{{nome}}`}</code> e{" "}
+                            <code className="font-mono">{`{{cliente}}`}</code> e{" "}
                             <code className="font-mono">{`{{numero_nf}}`}</code>.
                           </p>
                         )}
@@ -542,7 +541,7 @@ export function SurveySequenceEditor({
                   />
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[11px] text-muted-foreground mr-1">Inserir dado:</span>
-                    {["{{nome}}", "{{cliente}}", "{{numero_nf}}", "{{data}}"].map((v) => (
+                    {["{{cliente}}", "{{numero_nf}}", "{{data}}"].map((v) => (
                       <button
                         key={v}
                         type="button"

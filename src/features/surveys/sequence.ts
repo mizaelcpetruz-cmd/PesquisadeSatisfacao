@@ -57,7 +57,7 @@ export const DEFAULT_SEQUENCE_GREETING_NAME =
 export const SEQUENCE_START_BUTTON_LABEL = "Começar";
 export const SEQUENCE_START_BUTTON_PAYLOAD = "nps_comecar";
 export const DEFAULT_SEQUENCE_GREETING_BODY =
-  "Olá, {{nome}}! Obrigado por comprar com a Petruz. Queremos saber como foi sua experiência com o pedido da NF {{numero_nf}}.\n\nSão 6 perguntas rápidas. Responda cada uma com uma nota de 1 (muito insatisfeito) a 10 (muito satisfeito).\n\nToque no botão Começar para iniciar ou responda SAIR para não receber novas pesquisas.";
+  "Olá, {{cliente}}! Obrigado por comprar com a Petruz. Queremos saber como foi sua experiência com o pedido da NF {{numero_nf}}.\n\nSão 6 perguntas rápidas. Responda cada uma com uma nota de 1 (muito insatisfeito) a 10 (muito satisfeito).\n\nToque no botão Começar para iniciar ou responda SAIR para não receber novas pesquisas.";
 
 const SCALE_HINT =
   "Responda de 1 (muito insatisfeito) a 10 (muito satisfeito), ou 0 se não se aplica.";

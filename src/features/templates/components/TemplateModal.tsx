@@ -82,7 +82,7 @@ const DEFAULT_CAMPAIGN_ZENVIA_TEXT =
 
 const DEFAULT_BODY_BY_KIND: Record<SimpleTemplateKind, string> = {
   nps: DEFAULT_SEQUENCE_GREETING_BODY,
-  aniversario: `Olá {{nome}}! A equipe Petruz deseja um feliz aniversário e um novo ciclo cheio de saúde, sucesso e realizações!
+  aniversario: `Olá {{cliente}}! A equipe Petruz deseja um feliz aniversário e um novo ciclo cheio de saúde, sucesso e realizações!
 Confira nossa homenagem especial: {{link_interacao}}`,
   campanha: "um Feliz Natal, repleto de paz, alegria e bons momentos",
   sair: `Você foi descadastrado com sucesso das nossas mensagens. Agradecemos sua atenção e parceria! Caso deseje voltar a receber no futuro, fale conosco.`,
@@ -242,17 +242,17 @@ export function TemplateModal({
   const isOutbound = kind !== "sair";
 
   const zenviaFieldVars = (selectedZenviaTemplate?.fields ?? [])
-    .filter((f) => f && f !== "START" && f !== "EXIT" && !(usesMensagemField && f === "mensagem"))
+    .filter((f) => f && f !== "nome" && f !== "START" && f !== "EXIT" && !(usesMensagemField && f === "mensagem"))
     .map((f) => `{{${f}}}`);
 
   const defaultVars =
     kind === "sair"
       ? []
       : kind === "nps"
-        ? ["{{nome}}", "{{cliente}}", "{{numero_nf}}", "{{data}}"]
+        ? ["{{cliente}}", "{{numero_nf}}", "{{data}}"]
         : kind === "campanha"
-          ? ["{{cliente}}", "{{nome}}"]
-          : ["{{nome}}", "{{cliente}}", "{{data}}", "{{link_interacao}}"];
+          ? ["{{cliente}}"]
+          : ["{{cliente}}", "{{data}}", "{{link_interacao}}"];
 
   const availableVars =
     kind === "sair"

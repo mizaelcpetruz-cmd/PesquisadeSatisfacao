@@ -443,18 +443,7 @@ export function TestDispatchModal({
 
             {/* 3. DADOS FICTÍCIOS DE TESTE (apenas quando a mensagem usa variáveis) */}
             {kind !== "sair" && !(kind === "nps" && npsMode === "question") && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
-                <div className="space-y-1">
-                  <Label htmlFor="test-contact-name" className="text-[11px] text-muted-foreground">
-                    {"{{nome}}"} (teste)
-                  </Label>
-                  <Input
-                    id="test-contact-name"
-                    value={contactName}
-                    onChange={(e) => setContactName(e.target.value)}
-                    className="h-8 text-xs bg-background"
-                  />
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
                 <div className="space-y-1">
                   <Label htmlFor="test-company" className="text-[11px] text-muted-foreground">
                     {"{{cliente}}"} (teste)
@@ -462,7 +451,10 @@ export function TestDispatchModal({
                   <Input
                     id="test-company"
                     value={companyName}
-                    onChange={(e) => setCompanyName(e.target.value)}
+                    onChange={(e) => {
+                      setCompanyName(e.target.value);
+                      setContactName(e.target.value);
+                    }}
                     className="h-8 text-xs bg-background"
                   />
                 </div>
