@@ -1213,7 +1213,7 @@ describe("Pesquisa de satisfação em sequência (6 perguntas)", () => {
       campaignMessage: "Feliz Natal!\nhttps://zenvia.example.com/campanha",
     });
     assert.equal(vars.cliente, "Empresa Teste");
-    assert.equal(vars.mensagem, "Feliz Natal!\nhttps://zenvia.example.com/campanha");
+    assert.equal(vars.mensagem, "Feliz Natal! https://zenvia.example.com/campanha");
 
     mockSupabase.reset();
     zenviaState.reset();

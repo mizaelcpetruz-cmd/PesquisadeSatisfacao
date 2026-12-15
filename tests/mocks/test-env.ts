@@ -463,6 +463,10 @@ export function buildTemplateVariables(params: {
       ? `${params.baseUrl.replace(/\/+$/, "")}/api/public/campanha/acesso?id=${params.surveyId}`
       : "";
 
+  const sanitizedCampaignMessage = params.campaignMessage
+    ? params.campaignMessage.replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim()
+    : "";
+
   return {
     nome,
     cliente,
@@ -470,7 +474,7 @@ export function buildTemplateVariables(params: {
     data,
     vendedor,
     link_interacao,
-    ...(params.campaignMessage?.trim() ? { mensagem: params.campaignMessage.trim() } : {}),
+    ...(sanitizedCampaignMessage ? { mensagem: sanitizedCampaignMessage } : {}),
   };
 }
 

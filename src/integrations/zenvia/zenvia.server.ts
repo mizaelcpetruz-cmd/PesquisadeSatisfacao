@@ -85,6 +85,14 @@ export function sanitizeContactName(
 /**
  * Builds standard template variables supported by all templates (text & Zenvia template).
  */
+export function sanitizeTemplateParam(value?: string | null): string {
+  if (!value) return "";
+  return value
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/ {2,}/g, " ")
+    .trim();
+}
+
 export function buildTemplateVariables(data: {
   contactName?: string | null;
   cardName?: string | null;
@@ -97,6 +105,7 @@ export function buildTemplateVariables(data: {
 }): Record<string, string> {
   const cardName = data.cardName || "Cliente";
   const smartName = sanitizeContactName(data.contactName, cardName);
+  const sanitizedCampaignMessage = sanitizeTemplateParam(data.campaignMessage);
   const vars: Record<string, string> = {
     nome: smartName,
     nome_cliente: smartName,
@@ -109,7 +118,7 @@ export function buildTemplateVariables(data: {
     data: data.formattedDate || "",
     START: "COMEÇAR",
     EXIT: "SAIR",
-    ...(data.campaignMessage?.trim() ? { mensagem: data.campaignMessage.trim() } : {}),
+    ...(sanitizedCampaignMessage ? { mensagem: sanitizedCampaignMessage } : {}),
   };
 
   if (data.surveyId) {

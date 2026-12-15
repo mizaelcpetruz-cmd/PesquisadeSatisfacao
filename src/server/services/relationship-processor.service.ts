@@ -713,7 +713,8 @@ export class RelationshipProcessorService {
 
       // Item 9: Always compute and store the final rendered text with filled variables
       const finalRenderedText = renderTemplate(template.body, variables);
-      const templateFields = { ...variables, ...(finalRenderedText.trim() ? { mensagem: finalRenderedText.trim() } : {}) };
+      const sanitizedMensagem = finalRenderedText.replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim();
+      const templateFields = { ...variables, ...(sanitizedMensagem ? { mensagem: sanitizedMensagem } : {}) };
 
       try {
         let messageId: string;

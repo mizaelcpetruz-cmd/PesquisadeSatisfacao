@@ -672,9 +672,10 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
       baseUrl,
     });
     const renderedMessage = renderTemplate(selectedTemplate.body, completeVars);
+    const sanitizedMensagem = renderedMessage.replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim();
     const templateFields = {
       ...completeVars,
-      ...(renderedMessage.trim() ? { mensagem: renderedMessage.trim() } : {}),
+      ...(sanitizedMensagem ? { mensagem: sanitizedMensagem } : {}),
     };
 
     const channelMode: "template" | "text" = selectedTemplate.zenvia_template_id

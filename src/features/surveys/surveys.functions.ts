@@ -698,7 +698,8 @@ export const resendSurvey = createServerFn({ method: "POST" })
     });
 
     const rendered = renderTemplate(template.body, templateVars);
-    const templateFields = { ...templateVars, ...(rendered.trim() ? { mensagem: rendered.trim() } : {}) };
+    const sanitizedMensagem = rendered.replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim();
+    const templateFields = { ...templateVars, ...(sanitizedMensagem ? { mensagem: sanitizedMensagem } : {}) };
 
     let sentMessageId: string | null = null;
     try {
