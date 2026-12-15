@@ -234,12 +234,23 @@ export function TemplateModal({
 
   const isOutbound = kind !== "sair";
 
-  const availableVars =
+  const zenviaFieldVars = (selectedZenviaTemplate?.fields ?? [])
+    .filter((f) => f && f !== "START" && f !== "EXIT" && !(usesMensagemField && f === "mensagem"))
+    .map((f) => `{{${f}}}`);
+
+  const defaultVars =
     kind === "sair"
       ? []
       : kind === "nps"
         ? ["{{nome}}", "{{cliente}}", "{{numero_nf}}", "{{data}}"]
         : ["{{nome}}", "{{cliente}}", "{{data}}", "{{link_interacao}}"];
+
+  const availableVars =
+    kind === "sair"
+      ? []
+      : selectedZenviaTemplate && (selectedZenviaTemplate.fields?.length ?? 0) > 0
+        ? zenviaFieldVars
+        : defaultVars;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -390,11 +401,36 @@ export function TemplateModal({
                         className="h-9 text-xs font-mono"
                       />
 
+                      {selectedZenviaTemplate && (
+                        <div className="rounded-md border border-border/60 bg-muted/30 px-3 py-2 text-[11px] space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-medium text-foreground">
+                              Template Zenvia: {selectedZenviaTemplate.name}
+                            </span>
+                            <span className="font-mono text-[10px] text-muted-foreground">
+                              Código: {selectedZenviaTemplate.id}
+                            </span>
+                          </div>
+                          {selectedZenviaTemplate.fields && selectedZenviaTemplate.fields.length > 0 && (
+                            <p className="text-muted-foreground">
+                              Campos na Zenvia:{" "}
+                              <span className="font-mono text-foreground">
+                                {selectedZenviaTemplate.fields.map((f) => `{{${f}}}`).join(", ")}
+                              </span>
+                            </p>
+                          )}
+                          {selectedZenviaTemplate.text && (
+                            <p className="text-muted-foreground whitespace-pre-wrap border-t border-border/40 pt-1">
+                              {selectedZenviaTemplate.text}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
                       {usesMensagemField && (
                         <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-700 dark:text-emerald-300">
-                          O template <span className="font-semibold">{selectedZenviaTemplate?.name}</span> usa a variável{" "}
-                          <code className="font-mono">{"{{mensagem}}"}</code>. O texto que você escrever abaixo será enviado
-                          automaticamente dentro desse campo na Zenvia.
+                          Este template usa <code className="font-mono">{"{{mensagem}}"}</code>. Escreva abaixo apenas o
+                          conteúdo de <code className="font-mono">{"{{mensagem}}"}</code> (não repita o texto acima da Zenvia).
                         </div>
                       )}
                     </div>
@@ -406,7 +442,9 @@ export function TemplateModal({
                     <Label htmlFor="tpl-body" className="text-xs font-medium">
                       {kind === "nps"
                         ? "Mensagem de Saudação (enviada primeiro no WhatsApp)"
-                        : "Mensagem Enviada no WhatsApp"}
+                        : usesMensagemField
+                          ? "Conteúdo da variável {{mensagem}} (enviado dentro do template Zenvia)"
+                          : "Mensagem Enviada no WhatsApp"}
                     </Label>
                     <button
                       type="button"
@@ -420,7 +458,14 @@ export function TemplateModal({
 
                   {showPreview ? (
                     <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3.5 text-xs whitespace-pre-wrap leading-relaxed min-h-[118px] text-foreground">
-                      {renderSamplePreview(body)}
+                      {usesMensagemField && selectedZenviaTemplate?.text
+                        ? renderSamplePreview(
+                            selectedZenviaTemplate.text.replace(
+                              /\{\{\s*mensagem\s*\}\}/gi,
+                              renderSamplePreview(body).replace(/[\r\n\t]+/g, " ").trim(),
+                            ),
+                          )
+                        : renderSamplePreview(body)}
                     </div>
                   ) : (
                     <Textarea
