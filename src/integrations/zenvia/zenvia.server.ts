@@ -93,6 +93,7 @@ export function buildTemplateVariables(data: {
   salespersonName?: string | null;
   surveyId?: string | null;
   baseUrl?: string | null;
+  campaignMessage?: string | null;
 }): Record<string, string> {
   const cardName = data.cardName || "Cliente";
   const smartName = sanitizeContactName(data.contactName, cardName);
@@ -108,6 +109,7 @@ export function buildTemplateVariables(data: {
     data: data.formattedDate || "",
     START: "COMEÇAR",
     EXIT: "SAIR",
+    ...(data.campaignMessage?.trim() ? { mensagem: data.campaignMessage.trim() } : {}),
   };
 
   if (data.surveyId) {

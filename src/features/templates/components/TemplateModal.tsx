@@ -28,6 +28,7 @@ import {
   Megaphone,
   LogOut,
   Smartphone,
+  Link2,
 } from "lucide-react";
 import { listZenviaTemplates } from "../templates.functions";
 import {
@@ -154,6 +155,7 @@ export function TemplateModal({
   const [isDefault, setIsDefault] = useState(false);
   const [active, setActive] = useState(true);
   const [zenviaTemplateId, setZenviaTemplateId] = useState("");
+  const [campaignUrl, setCampaignUrl] = useState("");
   const [showPreview, setShowPreview] = useState(false);
 
   const listZenviaFn = useServerFn(listZenviaTemplates);
@@ -168,6 +170,7 @@ export function TemplateModal({
   useEffect(() => {
     if (!open) return;
     setShowPreview(false);
+    setCampaignUrl("");
 
     if (editingTemplate) {
       const detectedKind = getSimpleKindFromTemplate(editingTemplate);
@@ -190,6 +193,7 @@ export function TemplateModal({
   const handleSelectKind = (nextKind: SimpleTemplateKind) => {
     setKind(nextKind);
     setShowPreview(false);
+    setCampaignUrl("");
     if (!editingTemplate) {
       setName(DEFAULT_NAME_BY_KIND[nextKind]);
       setBody(DEFAULT_BODY_BY_KIND[nextKind]);
@@ -199,11 +203,28 @@ export function TemplateModal({
   const handleSelectZenviaTemplate = (tplId: string) => {
     setZenviaTemplateId(tplId);
     const found = zenviaTemplates.find((t) => t.id === tplId);
-    if (found?.text) {
-      setBody(found.text);
+    if (found) {
+      const hasMensagemField = found.fields?.includes("mensagem") ?? false;
+      if (found.text && !hasMensagemField) {
+        setBody(found.text);
+      }
       if (!name.trim()) setName(found.name);
     }
   };
+
+  const insertCampaignUrl = () => {
+    const cleanUrl = campaignUrl.trim();
+    if (!cleanUrl) return;
+    setBody((prev) =>
+      prev.endsWith("\n") || prev.endsWith(" ") || prev.length === 0
+        ? `${prev}${cleanUrl}`
+        : `${prev}\n${cleanUrl}`,
+    );
+    setCampaignUrl("");
+  };
+
+  const selectedZenviaTemplate = zenviaTemplates.find((t) => t.id === zenviaTemplateId);
+  const usesMensagemField = Boolean(selectedZenviaTemplate?.fields?.includes("mensagem"));
 
   const insertVariable = (variable: string) => {
     setBody((prev) =>
@@ -331,10 +352,10 @@ export function TemplateModal({
                   </div>
 
                   {isOutbound && (
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       <div className="flex items-center justify-between">
                         <Label htmlFor="zenvia-id" className="text-xs font-medium">
-                          Template Aprovado na Zenvia
+                          Template Aprovado na Zenvia (ID / Endereço)
                         </Label>
                         {isLoadingZenvia && (
                           <span className="text-[10px] text-muted-foreground flex items-center gap-1">
@@ -343,10 +364,10 @@ export function TemplateModal({
                         )}
                       </div>
 
-                      {zenviaTemplates.length > 0 ? (
+                      {zenviaTemplates.length > 0 && (
                         <Select value={zenviaTemplateId} onValueChange={handleSelectZenviaTemplate}>
                           <SelectTrigger className="h-9 text-xs">
-                            <SelectValue placeholder="Vincular template aprovado (opcional)" />
+                            <SelectValue placeholder="Selecionar template aprovado da Zenvia (opcional)" />
                           </SelectTrigger>
                           <SelectContent>
                             {zenviaTemplates.map((zt) => (
@@ -359,14 +380,22 @@ export function TemplateModal({
                             ))}
                           </SelectContent>
                         </Select>
-                      ) : (
-                        <Input
-                          id="zenvia-id"
-                          value={zenviaTemplateId}
-                          onChange={(e) => setZenviaTemplateId(e.target.value)}
-                          placeholder="Cole o ID do template da Zenvia"
-                          className="h-9 text-xs font-mono"
-                        />
+                      )}
+
+                      <Input
+                        id="zenvia-id"
+                        value={zenviaTemplateId}
+                        onChange={(e) => setZenviaTemplateId(e.target.value)}
+                        placeholder="Cole ou confira o ID do template da Zenvia (ex: 20bcda91-...)"
+                        className="h-9 text-xs font-mono"
+                      />
+
+                      {usesMensagemField && (
+                        <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-700 dark:text-emerald-300">
+                          O template <span className="font-semibold">{selectedZenviaTemplate?.name}</span> usa a variável{" "}
+                          <code className="font-mono">{"{{mensagem}}"}</code>. O texto que você escrever abaixo será enviado
+                          automaticamente dentro desse campo na Zenvia.
+                        </div>
                       )}
                     </div>
                   )}
@@ -402,6 +431,38 @@ export function TemplateModal({
                       required
                       className="text-xs leading-relaxed"
                     />
+                  )}
+
+                  {isOutbound && !showPreview && (
+                    <div className="space-y-1.5 rounded-lg border border-border/60 bg-muted/20 p-3">
+                      <Label htmlFor="campaign-url" className="text-xs font-medium flex items-center gap-1.5">
+                        <Link2 className="size-3.5 text-primary" />
+                        Link da Campanha / Zenvia (URL opcional)
+                      </Label>
+                      <div className="flex items-center gap-2">
+                        <Input
+                          id="campaign-url"
+                          type="url"
+                          value={campaignUrl}
+                          onChange={(e) => setCampaignUrl(e.target.value)}
+                          placeholder="https://..."
+                          className="h-8 text-xs font-mono flex-1"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={insertCampaignUrl}
+                          disabled={!campaignUrl.trim()}
+                          className="h-8 text-xs shrink-0"
+                        >
+                          + Inserir link na mensagem
+                        </Button>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Cole aqui o endereço da campanha ou formulário da Zenvia e clique para adicionar ao texto acima.
+                      </p>
+                    </div>
                   )}
 
                   {availableVars.length > 0 && !showPreview && (

@@ -1204,4 +1204,74 @@ describe("Pesquisa de satisfação em sequência (6 perguntas)", () => {
     assert.equal(surveyNao().comment, null);
     assert.equal(surveyNao().survey_step, 8);
   });
+
+  test("preenche a variável {{mensagem}} nos envios de template de campanha", async () => {
+    const { buildTemplateVariables } = await import("@/integrations/zenvia/zenvia.server");
+    const vars = buildTemplateVariables({
+      contactName: "Maria",
+      cardName: "Empresa Teste",
+      campaignMessage: "Feliz Natal!\nhttps://zenvia.example.com/campanha",
+    });
+    assert.equal(vars.cliente, "Empresa Teste");
+    assert.equal(vars.mensagem, "Feliz Natal!\nhttps://zenvia.example.com/campanha");
+
+    mockSupabase.reset();
+    zenviaState.reset();
+    sapMock.partners.clear();
+    clearBpContactCache();
+    const today = new Date("2026-12-15T13:00:00.000Z");
+    sapMock.partners.set("C999", {
+      CardCode: "C999",
+      CardName: "Empresa Natal LTDA",
+      ContactPerson: "João",
+      Cellular: "91990000999",
+      U_RecebePesquisa: "1",
+    });
+
+    const tpl = {
+      id: "tpl-campanha",
+      name: "Campanha Natal",
+      type: "pontual",
+      body: "um Feliz Natal para {{nome}}! Acesse: https://zenvia.example.com/natal",
+      zenvia_template_id: "20bcda91-f1e8-4d1a-84f5-9a4103ce7e82",
+      active: true,
+    };
+    mockSupabase.tables.message_templates.push(tpl);
+    mockSupabase.tables.schedules.push({
+      id: "sch-campanha-1",
+      name: "[PONTUAL] Campanha Natal",
+      period: "rel:one_off",
+      template_id: "tpl-campanha",
+      run_time: "09:00",
+      enabled: true,
+      audience_card_codes: ["C999"],
+      last_run_at: null,
+      locked_until: null,
+      locked_by: null,
+    });
+
+    const summary = await RelationshipProcessorService.processSchedule(
+      {
+        id: "sch-campanha-1",
+        name: "[PONTUAL] Campanha Natal",
+        period: "rel:one_off",
+        audience_card_codes: ["C999"],
+        last_run_at: null,
+        message_templates: tpl as any,
+      },
+      "production",
+      "https://nps.example.com",
+      { now: today },
+    );
+
+    assert.equal(summary.error, undefined);
+    assert.equal(summary.sent, 1);
+    const sent = zenviaState.sentCalls.at(-1);
+    assert.equal(sent?.kind, "template");
+    assert.equal(sent?.templateId, "20bcda91-f1e8-4d1a-84f5-9a4103ce7e82");
+    assert.equal(
+      sent?.fields?.mensagem,
+      "um Feliz Natal para João! Acesse: https://zenvia.example.com/natal",
+    );
+  });
 });

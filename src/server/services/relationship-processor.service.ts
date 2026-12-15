@@ -713,6 +713,7 @@ export class RelationshipProcessorService {
 
       // Item 9: Always compute and store the final rendered text with filled variables
       const finalRenderedText = renderTemplate(template.body, variables);
+      const templateFields = { ...variables, ...(finalRenderedText.trim() ? { mensagem: finalRenderedText.trim() } : {}) };
 
       try {
         let messageId: string;
@@ -721,7 +722,7 @@ export class RelationshipProcessorService {
             await sendWhatsAppTemplate({
               to: e164Phone,
               templateId: template.zenvia_template_id,
-              fields: variables,
+              fields: templateFields,
             })
           ).id;
         } else {

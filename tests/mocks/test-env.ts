@@ -451,6 +451,7 @@ export function buildTemplateVariables(params: {
   salespersonName?: string | null;
   surveyId?: string | null;
   baseUrl?: string | null;
+  campaignMessage?: string | null;
 }): Record<string, string> {
   const nome = (params.contactName || params.cardName || "Cliente").trim();
   const cliente = (params.cardName || params.contactName || "Cliente").trim();
@@ -469,6 +470,7 @@ export function buildTemplateVariables(params: {
     data,
     vendedor,
     link_interacao,
+    ...(params.campaignMessage?.trim() ? { mensagem: params.campaignMessage.trim() } : {}),
   };
 }
 

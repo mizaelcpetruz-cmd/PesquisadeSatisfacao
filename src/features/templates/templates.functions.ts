@@ -672,6 +672,10 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
       baseUrl,
     });
     const renderedMessage = renderTemplate(selectedTemplate.body, completeVars);
+    const templateFields = {
+      ...completeVars,
+      ...(renderedMessage.trim() ? { mensagem: renderedMessage.trim() } : {}),
+    };
 
     const channelMode: "template" | "text" = selectedTemplate.zenvia_template_id
       ? "template"
@@ -683,7 +687,7 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
         const res = await sendWhatsAppTemplate({
           to: recipientPhone,
           templateId: selectedTemplate.zenvia_template_id,
-          fields: completeVars,
+          fields: templateFields,
         });
         zenviaMessageId = res.id;
       } else {

@@ -698,6 +698,7 @@ export const resendSurvey = createServerFn({ method: "POST" })
     });
 
     const rendered = renderTemplate(template.body, templateVars);
+    const templateFields = { ...templateVars, ...(rendered.trim() ? { mensagem: rendered.trim() } : {}) };
 
     let sentMessageId: string | null = null;
     try {
@@ -705,7 +706,7 @@ export const resendSurvey = createServerFn({ method: "POST" })
         const res = await sendWhatsAppTemplate({
           to: recipientPhone,
           templateId: template.zenvia_template_id,
-          fields: templateVars,
+          fields: templateFields,
         });
         sentMessageId = res.id;
       } else {
