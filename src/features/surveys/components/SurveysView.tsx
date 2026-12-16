@@ -46,6 +46,8 @@ import {
 import {
   getSurveyDispatchCategory,
   getSurveyDispatchCategoryLabel,
+  getSurveyDispatchCategoryPlainLabel,
+  formatPhoneForCsv,
   isSurveyAnswered,
   isTestSurvey,
   type SurveyDispatchCategory,
@@ -393,13 +395,13 @@ export function SurveysView() {
       return [
         new Date(s.created_at).toLocaleString("pt-BR", { timeZone: "America/Belem" }),
         isTestSurvey(s) ? "Envio de Teste" : "Produção",
-        `"${getSurveyDispatchCategoryLabel(getSurveyDispatchCategory(s))}"`,
+        `"${getSurveyDispatchCategoryPlainLabel(getSurveyDispatchCategory(s))}"`,
         s.sap_doc_num ?? "",
         s.bpl_id ?? 1,
         s.card_code ?? "",
         `"${(s.card_name || "").replace(/"/g, '""')}"`,
         `"${(s.contact_name || "").replace(/"/g, '""')}"`,
-        s.phone ?? "",
+        `"${formatPhoneForCsv(s.phone).replace(/"/g, '""')}"`,
         s.status,
         scoreOrAvg,
         ...sequenceConfig.questions.map((q) => {

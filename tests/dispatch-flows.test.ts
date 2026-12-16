@@ -1274,4 +1274,19 @@ describe("Pesquisa de satisfação em sequência (6 perguntas)", () => {
       "um Feliz Natal para João! Acesse: https://zenvia.example.com/natal",
     );
   });
+
+  test("exportação CSV usa rótulo sem emojis e formata telefone de forma legível", async () => {
+    const { getSurveyDispatchCategoryPlainLabel, formatPhoneForCsv } = await import(
+      "@/features/surveys/types"
+    );
+    assert.equal(getSurveyDispatchCategoryPlainLabel("nps"), "Pesquisa NPS");
+    assert.equal(getSurveyDispatchCategoryPlainLabel("birthday"), "Aniversário");
+    assert.equal(getSurveyDispatchCategoryPlainLabel("campaigns"), "Outras Campanhas");
+    assert.equal(getSurveyDispatchCategoryPlainLabel("winback"), "Dias sem Comprar");
+
+    assert.equal(formatPhoneForCsv("5591985439179"), "+55 (91) 98543-9179");
+    assert.equal(formatPhoneForCsv("+5591985439179"), "+55 (91) 98543-9179");
+    assert.equal(formatPhoneForCsv("91985439179"), "(91) 98543-9179");
+    assert.equal(formatPhoneForCsv(""), "");
+  });
 });
