@@ -1,4 +1,4 @@
-export type DashboardCategoryKey = "nps" | "winback" | "birthday" | "campaigns";
+export type DashboardCategoryKey = "nps" | "nps_supplier" | "winback" | "birthday" | "campaigns";
 
 export interface RecurrenceConversionItem {
   surveyId: string;

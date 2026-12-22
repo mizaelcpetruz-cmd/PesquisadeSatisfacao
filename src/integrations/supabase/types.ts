@@ -164,6 +164,7 @@ export type Database = {
           is_default: boolean;
           name: string;
           type: string;
+          audience_type: string;
           updated_at: string;
           zenvia_template_id: string | null;
         };
@@ -175,6 +176,7 @@ export type Database = {
           is_default?: boolean;
           name: string;
           type?: string;
+          audience_type?: string;
           updated_at?: string;
           zenvia_template_id?: string | null;
         };
@@ -186,6 +188,7 @@ export type Database = {
           is_default?: boolean;
           name?: string;
           type?: string;
+          audience_type?: string;
           updated_at?: string;
           zenvia_template_id?: string | null;
         };
@@ -240,6 +243,7 @@ export type Database = {
           locked_by: string | null;
           max_dispatches_per_run: number | null;
           last_execution_summary: Json | null;
+          audience_type: string;
           updated_at: string;
         };
         Insert: {
@@ -257,6 +261,7 @@ export type Database = {
           locked_by?: string | null;
           max_dispatches_per_run?: number | null;
           last_execution_summary?: Json | null;
+          audience_type?: string;
           updated_at?: string;
         };
         Update: {
@@ -274,6 +279,7 @@ export type Database = {
           locked_by?: string | null;
           max_dispatches_per_run?: number | null;
           last_execution_summary?: Json | null;
+          audience_type?: string;
           updated_at?: string;
         };
         Relationships: [
@@ -431,6 +437,7 @@ export type Database = {
           email: string | null;
           survey_step: number;
           answers: Json;
+          audience_type: string;
         };
         Insert: {
           answered_at?: string | null;
@@ -464,6 +471,7 @@ export type Database = {
           email?: string | null;
           survey_step?: number;
           answers?: Json;
+          audience_type?: string;
         };
         Update: {
           answered_at?: string | null;
@@ -497,6 +505,7 @@ export type Database = {
           email?: string | null;
           survey_step?: number;
           answers?: Json;
+          audience_type?: string;
         };
         Relationships: [
           {

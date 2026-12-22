@@ -18,7 +18,11 @@ import {
   formatInvoiceDateUTC,
 } from "@/core/utils/date.utils";
 import { getSafeBaseUrl } from "@/core/config/env.server";
-import { getNormalizedCategory, isTemplateActive } from "@/features/templates/types";
+import {
+  getNormalizedCategory,
+  getTemplateAudience,
+  isTemplateActive,
+} from "@/features/templates/types";
 
 // In-flight concurrency lock to prevent overlapping dispatches per user (Item 20)
 const activeDispatchers = new Set<string>();
@@ -49,6 +53,260 @@ const SendSchema = z.object({
     .min(1, "Selecione pelo menos uma venda para enviar.")
     .max(200, "Limite de 200 vendas por lote."),
 });
+
+const SendSupplierSchema = z.object({
+  templateId: pgUuid("Template ID inválido"),
+  orders: z
+    .array(
+      z.object({
+        docEntry: z.number().int().positive(),
+        docNum: z.number().optional(),
+        docDate: z.string().optional(),
+        cardCode: z.string().optional(),
+        cardName: z.string().optional(),
+        docTotal: z.number().optional(),
+        phone: z.string().nullable().optional(),
+        contactName: z.string().nullable().optional(),
+        bplId: z.number().nullable().optional(),
+        bplName: z.string().nullable().optional(),
+      }),
+    )
+    .min(1, "Selecione ao menos um pedido de compra")
+    .max(50, "Limite de 50 pedidos por lote manual"),
+});
+
+export const sendSupplierSurveys = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((input: unknown) => SendSupplierSchema.parse(input))
+  .handler(async ({ data, context }) => {
+    await assertRoles(context, ["admin", "operador"]);
+    const { userId } = context;
+
+    const { checkSharedRateLimit } = await import("@/core/security/rate-limiter");
+    if (!(await checkSharedRateLimit(`user_send_supplier_${userId}`, 10, 5 * 60 * 1000))) {
+      throw new Error("Limite de disparos atingido para este operador. Aguarde alguns minutos.");
+    }
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const {
+      getPurchaseOrderByDocEntry,
+      getBusinessPartnerContact,
+      pickPhone,
+      pickEmail,
+    } = await import("@/integrations/sap/sap-client.server");
+
+    const now = new Date();
+    const currentHourMin = getBrazilTimeString(now);
+    if (!isBusinessDay(now)) {
+      throw new Error(
+        `Disparos permitidos apenas em dias úteis. Data atual: ${getBrazilDateString(now)}.`,
+      );
+    }
+    if (!isCommercialHour(currentHourMin)) {
+      throw new Error(
+        `Disparos permitidos apenas em horário comercial (08:00 às 18:00). Horário atual: ${currentHourMin}.`,
+      );
+    }
+
+    const { data: template, error: tErr } = await supabaseAdmin
+      .from("message_templates")
+      .select("id, name, type, body, zenvia_template_id")
+      .eq("id", data.templateId)
+      .maybeSingle();
+    if (tErr || !template) throw new Error("Modelo de mensagem não encontrado.");
+    if (
+      !isTemplateActive(template) ||
+      getTemplateAudience(template) !== "supplier" ||
+      getNormalizedCategory(template.type, template.name) !== "inicial"
+    ) {
+      throw new Error("O envio exige um modelo ativo de Pesquisa Inicial de NPS Fornecedor.");
+    }
+
+    const { data: settings } = await supabaseAdmin
+      .from("app_settings")
+      .select("current_environment")
+      .eq("id", 1)
+      .maybeSingle();
+    const currentEnv = settings?.current_environment || "test";
+
+    const req = getRequest();
+    const baseUrl = getSafeBaseUrl(req);
+
+    const results: Array<{
+      docEntry: number;
+      docNum: number;
+      ok: boolean;
+      status: "sent" | "failed" | "already_sent" | "opt_out";
+      error?: string;
+    }> = [];
+
+    for (const orderInput of data.orders) {
+      const po = await getPurchaseOrderByDocEntry(orderInput.docEntry);
+      if (!po) {
+        results.push({
+          docEntry: orderInput.docEntry,
+          docNum: orderInput.docNum || orderInput.docEntry,
+          ok: false,
+          status: "failed",
+          error: "Pedido de compra não localizado no SAP.",
+        });
+        continue;
+      }
+      if (po.DocumentStatus !== "bost_Close" || po.Cancelled === "tYES") {
+        results.push({
+          docEntry: po.DocEntry,
+          docNum: po.DocNum,
+          ok: false,
+          status: "failed",
+          error: "Pedido ainda está aberto ou cancelado no SAP (aguarde recebimento/conclusão).",
+        });
+        continue;
+      }
+
+      const { data: existing } = await supabaseAdmin
+        .from("surveys")
+        .select("id, status")
+        .eq("sap_doc_entry", po.DocEntry)
+        .eq("environment", currentEnv)
+        .eq("dispatch_category", "nps_supplier")
+        .in("status", ["pending", "sent", "answered"])
+        .maybeSingle();
+
+      if (existing) {
+        results.push({
+          docEntry: po.DocEntry,
+          docNum: po.DocNum,
+          ok: true,
+          status: "already_sent",
+        });
+        continue;
+      }
+
+      const bp = await getBusinessPartnerContact(po.CardCode, true);
+      const rawPhone = pickPhone(bp) || orderInput.phone || null;
+      const phoneCheck = validateAndFormatE164Mobile(rawPhone);
+      if (!phoneCheck.valid || !phoneCheck.e164) {
+        results.push({
+          docEntry: po.DocEntry,
+          docNum: po.DocNum,
+          ok: false,
+          status: "failed",
+          error: phoneCheck.error || "Telefone do fornecedor inválido.",
+        });
+        continue;
+      }
+
+      const contactName = bp?.ContactPerson || bp?.CardName || orderInput.contactName || po.CardName;
+      const formattedDate = formatLocalizedDate(po.DocDate);
+      const vars = buildTemplateVariables({
+        contactName,
+        cardName: po.CardName,
+        docNum: po.DocNum,
+        formattedDate,
+        baseUrl,
+      });
+      const rendered = renderTemplate(template.body, vars);
+
+      const insertPayload: Record<string, unknown> = {
+        sap_doc_entry: po.DocEntry,
+        sap_doc_num: po.DocNum,
+        card_code: po.CardCode,
+        card_name: po.CardName,
+        contact_name: contactName,
+        phone: phoneCheck.e164,
+        email: pickEmail(bp),
+        invoice_date: formatInvoiceDateUTC(po.DocDate),
+        invoice_total: Number(po.DocTotal || 0),
+        bpl_id: po.BPL_IDAssignedToInvoice ?? orderInput.bplId ?? 1,
+        bpl_name: po.BPLName ?? orderInput.bplName ?? null,
+        template_id: template.id,
+        rendered_message: rendered,
+        created_by: userId,
+        status: "pending",
+        environment: currentEnv,
+        dispatch_category: "nps_supplier",
+        audience_type: "supplier",
+        dispatch_date: getBrazilDateString(now),
+      };
+
+      let ins = await supabaseAdmin
+        .from("surveys")
+        .insert(insertPayload as never)
+        .select("id")
+        .single();
+
+      if (
+        ins.error &&
+        (ins.error.code === "PGRST204" ||
+          ins.error.code === "42703" ||
+          ins.error.message?.includes("audience_type"))
+      ) {
+        delete insertPayload.audience_type;
+        ins = await supabaseAdmin
+          .from("surveys")
+          .insert(insertPayload as never)
+          .select("id")
+          .single();
+      }
+
+      if (ins.error || !ins.data) {
+        results.push({
+          docEntry: po.DocEntry,
+          docNum: po.DocNum,
+          ok: false,
+          status: "failed",
+          error: ins.error?.message || "Erro ao registrar pesquisa de fornecedor.",
+        });
+        continue;
+      }
+
+      try {
+        const sendRes = template.zenvia_template_id
+          ? await sendWhatsAppTemplate({
+              to: phoneCheck.e164,
+              templateId: template.zenvia_template_id,
+              fields: vars,
+            })
+          : await sendWhatsAppText({
+              to: phoneCheck.e164,
+              text: rendered,
+            });
+
+        await supabaseAdmin
+          .from("surveys")
+          .update({
+            status: "sent",
+            zenvia_message_id: sendRes.id,
+            sent_at: new Date().toISOString(),
+            error_message: null,
+          })
+          .eq("id", ins.data.id);
+
+        results.push({
+          docEntry: po.DocEntry,
+          docNum: po.DocNum,
+          ok: true,
+          status: "sent",
+        });
+      } catch (sendErr: unknown) {
+        const errMsg = sendErr instanceof Error ? sendErr.message : String(sendErr);
+        await supabaseAdmin
+          .from("surveys")
+          .update({ status: "failed", error_message: errMsg })
+          .eq("id", ins.data.id);
+
+        results.push({
+          docEntry: po.DocEntry,
+          docNum: po.DocNum,
+          ok: false,
+          status: "failed",
+          error: errMsg,
+        });
+      }
+    }
+
+    return results;
+  });
 
 export const sendSurveys = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

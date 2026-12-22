@@ -29,12 +29,15 @@ import {
   LogOut,
   Smartphone,
   Link2,
+  Factory,
 } from "lucide-react";
 import { listZenviaTemplates } from "../templates.functions";
 import {
   getNormalizedCategory,
+  getTemplateAudience,
   isTemplateActive,
   type MessageTemplateItem,
+  type NpsAudienceType,
   type TemplateCategory,
 } from "../types";
 import {
@@ -42,7 +45,7 @@ import {
   isSequenceTemplate,
 } from "@/features/surveys/sequence";
 
-export type SimpleTemplateKind = "nps" | "aniversario" | "campanha" | "sair";
+export type SimpleTemplateKind = "nps" | "nps_fornecedor" | "aniversario" | "campanha" | "sair";
 
 const TEMPLATE_KIND_OPTIONS: Array<{
   value: SimpleTemplateKind;
@@ -52,9 +55,15 @@ const TEMPLATE_KIND_OPTIONS: Array<{
 }> = [
   {
     value: "nps",
-    title: "Pesquisa NPS",
-    desc: "1 saudação inicial + 6 perguntas em sequência",
+    title: "NPS Cliente",
+    desc: "Saudação inicial + perguntas em sequência",
     icon: ClipboardList,
+  },
+  {
+    value: "nps_fornecedor",
+    title: "NPS Fornecedor",
+    desc: "Pesquisa 0 a 10 para pedidos de compra SAP",
+    icon: Factory,
   },
   {
     value: "aniversario",
@@ -82,6 +91,8 @@ const DEFAULT_CAMPAIGN_ZENVIA_TEXT =
 
 const DEFAULT_BODY_BY_KIND: Record<SimpleTemplateKind, string> = {
   nps: DEFAULT_SEQUENCE_GREETING_BODY,
+  nps_fornecedor:
+    "Olá, {{nome_contato}}! Como foi sua experiência com a Petruz no pedido de compra {{numero_pedido}}? De 0 a 10, quanto você recomendaria a Petruz como parceira comercial? Sua opinião é muito importante para nós.",
   aniversario: `Olá {{cliente}}! A equipe Petruz deseja um feliz aniversário e um novo ciclo cheio de saúde, sucesso e realizações!
 Confira nossa homenagem especial: {{link_interacao}}`,
   campanha: "um Feliz Natal, repleto de paz, alegria e bons momentos",
@@ -89,7 +100,8 @@ Confira nossa homenagem especial: {{link_interacao}}`,
 };
 
 const DEFAULT_NAME_BY_KIND: Record<SimpleTemplateKind, string> = {
-  nps: "Pesquisa de Satisfação (Saudação + 6 Perguntas)",
+  nps: "Pesquisa de Satisfação (Saudação + Perguntas)",
+  nps_fornecedor: "Pesquisa NPS Fornecedor (0 a 10)",
   aniversario: "Mensagem de Aniversário",
   campanha: "Campanha / Data Comemorativa",
   sair: "Confirmação de Descadastro (SAIR)",
@@ -98,7 +110,7 @@ const DEFAULT_NAME_BY_KIND: Record<SimpleTemplateKind, string> = {
 export function stripInternalTemplatePrefix(name: string): string {
   return name
     .replace(
-      /^\s*(?:\[6\s*PERGUNTAS\]|\[REATIVA[ÇC][ÃA]O(?:\s+\d+d)?\]|\[ANIVERS[ÁA]RIO(?:\s+(?:CLIENTE|EMPRESA))?\]|\[PONTUAL\]|\[RELACIONAMENTO\]|\[\s*\d+\s*[-aà]\s*\d+\s*\])\s*/i,
+      /^\s*(?:\[6\s*PERGUNTAS\]|\[FORNECEDOR\]|\[NPS\s+FORNECEDOR\]|\[REATIVA[ÇC][ÃA]O(?:\s+\d+d)?\]|\[ANIVERS[ÁA]RIO(?:\s+(?:CLIENTE|EMPRESA))?\]|\[PONTUAL\]|\[RELACIONAMENTO\]|\[\s*\d+\s*[-aà]\s*\d+\s*\])\s*/i,
       "",
     )
     .trim();
@@ -107,7 +119,9 @@ export function stripInternalTemplatePrefix(name: string): string {
 export function getSimpleKindFromTemplate(tpl: {
   type?: string | null;
   name?: string | null;
+  audience_type?: string | null;
 }): SimpleTemplateKind {
+  if (getTemplateAudience(tpl) === "supplier") return "nps_fornecedor";
   if (isSequenceTemplate(tpl.name)) return "nps";
   const cat = getNormalizedCategory(tpl.type, tpl.name);
   if (cat === "aniversario_cliente" || cat === "aniversario_empresa") return "aniversario";
@@ -118,9 +132,11 @@ export function getSimpleKindFromTemplate(tpl: {
 
 function renderSamplePreview(text: string): string {
   return text
-    .replace(/\{\{\s*nome\s*\}\}/gi, "Maria")
-    .replace(/\{\{\s*cliente\s*\}\}/gi, "Supermercado Exemplo")
-    .replace(/\{\{\s*numero_nf\s*\}\}/gi, "12345")
+    .replace(/\{\{\s*nome(?:_cliente)?\s*\}\}/gi, "Maria")
+    .replace(/\{\{\s*nome_contato\s*\}\}/gi, "Carlos (Fornecedor)")
+    .replace(/\{\{\s*(?:cliente|razao_social)\s*\}\}/gi, "Supermercado Exemplo")
+    .replace(/\{\{\s*fornecedor\s*\}\}/gi, "Fornecedor Exemplo Ltda")
+    .replace(/\{\{\s*(?:numero_nf|numero_pedido)\s*\}\}/gi, "12345")
     .replace(/\{\{\s*data\s*\}\}/gi, "04/12/2026")
     .replace(/\{\{\s*link_interacao\s*\}\}/gi, "https://nps.petruz.com/c/exemplo");
 }
@@ -135,6 +151,7 @@ interface TemplateModalProps {
     name: string;
     body: string;
     type: string;
+    audienceType: NpsAudienceType;
     minScore?: number | null;
     maxScore?: number | null;
     isDefault: boolean;
@@ -153,6 +170,9 @@ export function TemplateModal({
   isSaving,
 }: TemplateModalProps) {
   const [kind, setKind] = useState<SimpleTemplateKind>(defaultKind);
+  const [supplierSubType, setSupplierSubType] = useState<"inicial" | "intervalo" | "sair">("inicial");
+  const [minScore, setMinScore] = useState(0);
+  const [maxScore, setMaxScore] = useState(6);
   const [name, setName] = useState("");
   const [body, setBody] = useState("");
   const [isDefault, setIsDefault] = useState(false);
@@ -178,6 +198,14 @@ export function TemplateModal({
     if (editingTemplate) {
       const detectedKind = getSimpleKindFromTemplate(editingTemplate);
       setKind(detectedKind);
+      if (detectedKind === "nps_fornecedor") {
+        const cat = getNormalizedCategory(editingTemplate.type, editingTemplate.name);
+        setSupplierSubType(cat === "intervalo" ? "intervalo" : cat === "sair" ? "sair" : "inicial");
+        setMinScore(editingTemplate.min_score ?? 0);
+        setMaxScore(editingTemplate.max_score ?? 6);
+      } else {
+        setSupplierSubType("inicial");
+      }
       setName(stripInternalTemplatePrefix(editingTemplate.name) || editingTemplate.name);
       setBody(editingTemplate.body);
       setIsDefault(editingTemplate.is_default);
@@ -185,6 +213,9 @@ export function TemplateModal({
       setZenviaTemplateId(editingTemplate.zenvia_template_id || "");
     } else {
       setKind(defaultKind);
+      setSupplierSubType("inicial");
+      setMinScore(0);
+      setMaxScore(6);
       setName(DEFAULT_NAME_BY_KIND[defaultKind]);
       setBody(DEFAULT_BODY_BY_KIND[defaultKind]);
       setIsDefault(false);
@@ -195,6 +226,7 @@ export function TemplateModal({
 
   const handleSelectKind = (nextKind: SimpleTemplateKind) => {
     setKind(nextKind);
+    setSupplierSubType("inicial");
     setShowPreview(false);
     setCampaignUrl("");
     if (!editingTemplate) {
@@ -239,7 +271,8 @@ export function TemplateModal({
     );
   };
 
-  const isOutbound = kind !== "sair";
+  const isOutbound =
+    kind !== "sair" && !(kind === "nps_fornecedor" && supplierSubType !== "inicial");
 
   const zenviaFieldVars = (selectedZenviaTemplate?.fields ?? [])
     .filter((f) => f && f !== "nome" && f !== "START" && f !== "EXIT" && !(usesMensagemField && f === "mensagem"))
@@ -248,11 +281,13 @@ export function TemplateModal({
   const defaultVars =
     kind === "sair"
       ? []
-      : kind === "nps"
-        ? ["{{cliente}}", "{{numero_nf}}", "{{data}}"]
-        : kind === "campanha"
-          ? ["{{cliente}}"]
-          : ["{{cliente}}", "{{data}}", "{{link_interacao}}"];
+      : kind === "nps_fornecedor"
+        ? ["{{nome_contato}}", "{{fornecedor}}", "{{numero_pedido}}", "{{data}}"]
+        : kind === "nps"
+          ? ["{{cliente}}", "{{numero_nf}}", "{{data}}"]
+          : kind === "campanha"
+            ? ["{{cliente}}"]
+            : ["{{cliente}}", "{{data}}", "{{link_interacao}}"];
 
   const availableVars =
     kind === "sair"
@@ -267,8 +302,19 @@ export function TemplateModal({
     const cleanName = stripInternalTemplatePrefix(name.trim()) || DEFAULT_NAME_BY_KIND[kind];
     let finalName = cleanName;
     let effectiveType: TemplateCategory = "inicial";
+    let audienceType: NpsAudienceType = "customer";
+    let finalMinScore: number | null = null;
+    let finalMaxScore: number | null = null;
 
-    if (kind === "nps") {
+    if (kind === "nps_fornecedor") {
+      audienceType = "supplier";
+      effectiveType = supplierSubType;
+      finalName = `[FORNECEDOR] ${cleanName}`;
+      if (supplierSubType === "intervalo") {
+        finalMinScore = Math.min(minScore, maxScore);
+        finalMaxScore = Math.max(minScore, maxScore);
+      }
+    } else if (kind === "nps") {
       effectiveType = "inicial";
       finalName = `[6 PERGUNTAS] ${cleanName}`;
     } else if (kind === "aniversario") {
@@ -290,8 +336,9 @@ export function TemplateModal({
       name: finalName,
       body,
       type: effectiveType,
-      minScore: null,
-      maxScore: null,
+      audienceType,
+      minScore: finalMinScore,
+      maxScore: finalMaxScore,
       isDefault,
       active,
       zenviaTemplateId: isOutbound ? zenviaTemplateId.trim() || null : null,
@@ -357,7 +404,7 @@ export function TemplateModal({
               className={`space-y-4 ${kind !== "nps" ? "pt-1 border-t border-border/50" : ""}`}
             >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className={`space-y-1.5 ${!isOutbound ? "sm:col-span-2" : ""}`}>
+                  <div className={`space-y-1.5 ${!isOutbound && kind !== "nps_fornecedor" ? "sm:col-span-2" : ""}`}>
                     <Label htmlFor="tpl-name" className="text-xs font-medium">
                       Nome do Modelo
                     </Label>
@@ -370,6 +417,66 @@ export function TemplateModal({
                       required
                     />
                   </div>
+
+                  {kind === "nps_fornecedor" && (
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-medium">Etapa do NPS Fornecedor</Label>
+                      <Select
+                        value={supplierSubType}
+                        onValueChange={(v) =>
+                          setSupplierSubType(v as "inicial" | "intervalo" | "sair")
+                        }
+                      >
+                        <SelectTrigger className="h-9 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="inicial" className="text-xs">
+                            Mensagem Inicial (0 a 10)
+                          </SelectItem>
+                          <SelectItem value="intervalo" className="text-xs">
+                            Resposta por Faixa de Nota
+                          </SelectItem>
+                          <SelectItem value="sair" className="text-xs">
+                            Encerramento / Descadastro (SAIR)
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
+                  {kind === "nps_fornecedor" && supplierSubType === "intervalo" && (
+                    <div className="sm:col-span-2 grid grid-cols-2 gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
+                      <div className="space-y-1">
+                        <Label htmlFor="min-score" className="text-xs">
+                          Nota Mínima (0 a 10)
+                        </Label>
+                        <Input
+                          id="min-score"
+                          type="number"
+                          min={0}
+                          max={10}
+                          value={minScore}
+                          onChange={(e) => setMinScore(Number(e.target.value))}
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="max-score" className="text-xs">
+                          Nota Máxima (0 a 10)
+                        </Label>
+                        <Input
+                          id="max-score"
+                          type="number"
+                          min={0}
+                          max={10}
+                          value={maxScore}
+                          onChange={(e) => setMaxScore(Number(e.target.value))}
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   {isOutbound && (
                     <div className="space-y-2">

@@ -32,10 +32,12 @@ interface RawSurveyRow {
   invoice_date: string | null;
   invoice_total: number | null;
   rendered_message: string | null;
+  audience_type?: string | null;
   message_templates?: {
     id: string;
     name: string;
     type?: string | null;
+    audience_type?: string | null;
   } | null;
 }
 
@@ -48,6 +50,13 @@ interface PurchaseEvent {
 }
 
 function classifySurveyCategory(s: RawSurveyRow): DashboardCategoryKey {
+  if (
+    s.audience_type === "supplier" ||
+    s.dispatch_category === "nps_supplier" ||
+    s.message_templates?.audience_type === "supplier"
+  ) {
+    return "nps_supplier";
+  }
   if (s.dispatch_category === "winback") return "winback";
   if (s.dispatch_category === "birthday") return "birthday";
   if (s.dispatch_category === "campaigns") return "campaigns";
@@ -55,6 +64,12 @@ function classifySurveyCategory(s: RawSurveyRow): DashboardCategoryKey {
   const tplType = s.message_templates?.type || "";
   const cat = getNormalizedCategory(tplType, tplName);
 
+  if (
+    tplType.toLowerCase().includes("fornecedor") ||
+    tplName.toLowerCase().includes("[fornecedor]")
+  ) {
+    return "nps_supplier";
+  }
   if (cat === "reativacao") return "winback";
   if (cat === "aniversario_cliente" || cat === "aniversario_empresa") return "birthday";
   if (cat === "pontual") return "campaigns";
@@ -89,7 +104,8 @@ function extractLinkClicks(comment: string | null | undefined): number {
 }
 
 const CATEGORY_LABELS: Record<DashboardCategoryKey, string> = {
-  nps: "NPS (Pesquisa de Satisfação)",
+  nps: "NPS Cliente (Pesquisa de Satisfação)",
+  nps_supplier: "NPS Fornecedor (Pedidos de Compra)",
   winback: "Dias sem Comprar (Reativação)",
   birthday: "Mensagens de Aniversário",
   campaigns: "Outras Campanhas",
@@ -146,6 +162,7 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
 
     const bucketed: Record<DashboardCategoryKey, RawSurveyRow[]> = {
       nps: [],
+      nps_supplier: [],
       winback: [],
       birthday: [],
       campaigns: [],
@@ -516,8 +533,9 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
         }
 
         const hasInteraction =
-          category === "nps"
-            ? typeof s.score === "number" || isSequenceFinished(s.answers, sequenceConfig)
+          category === "nps" || category === "nps_supplier"
+            ? typeof s.score === "number" ||
+              (category === "nps" && isSequenceFinished(s.answers, sequenceConfig))
             : getSurveyTotalClicks(s) > 0 ||
               s.score != null ||
               Boolean(s.comment && s.comment.trim().length > 0);
@@ -580,6 +598,7 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
 
     const categories: Record<DashboardCategoryKey, CategoryMetrics> = {
       nps: buildCategoryMetrics("nps", bucketed.nps),
+      nps_supplier: buildCategoryMetrics("nps_supplier", bucketed.nps_supplier),
       winback: buildCategoryMetrics("winback", bucketed.winback),
       birthday: buildCategoryMetrics("birthday", bucketed.birthday),
       campaigns: buildCategoryMetrics("campaigns", bucketed.campaigns),

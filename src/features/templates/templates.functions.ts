@@ -5,6 +5,7 @@ import { requireSupabaseAuth, assertRoles } from "@/integrations/supabase/auth-m
 import {
   getBaseType,
   getNormalizedCategory,
+  getTemplateAudience,
   isTemplateActive,
 } from "./types";
 
@@ -16,6 +17,7 @@ const TemplateSchema = z.object({
   name: z.string().trim().min(2, "Nome deve ter no mínimo 2 caracteres"),
   body: z.string().trim().min(5, "Texto da mensagem deve ter no mínimo 5 caracteres"),
   type: z.string().default("inicial"),
+  audienceType: z.enum(["customer", "supplier"]).default("customer"),
   minScore: z.number().nullable().optional(),
   maxScore: z.number().nullable().optional(),
   isDefault: z.boolean().default(false),
@@ -28,8 +30,15 @@ function mapToDatabaseType(
   name?: string,
   minScore?: number | null,
   maxScore?: number | null,
-): "pesquisa" | "resposta_boa" | "resposta_media" | "resposta_ruim" {
+  audienceType: "customer" | "supplier" = "customer",
+): string {
   const cat = getNormalizedCategory(rawType, name);
+
+  if (audienceType === "supplier") {
+    if (cat === "sair") return "fornecedor_sair";
+    if (cat === "intervalo") return "fornecedor_intervalo";
+    return "fornecedor_inicial";
+  }
 
   if (
     cat === "inicial" ||
@@ -62,7 +71,13 @@ export const createMessageTemplate = createServerFn({ method: "POST" })
     await assertRoles(context, ["admin", "operador"]);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    const dbType = mapToDatabaseType(data.type, data.name, data.minScore, data.maxScore);
+    const dbType = mapToDatabaseType(
+      data.type,
+      data.name,
+      data.minScore,
+      data.maxScore,
+      data.audienceType,
+    );
     const persistedType = data.active ? dbType : `inactive:${dbType}`;
 
     if (data.isDefault) {
@@ -72,20 +87,42 @@ export const createMessageTemplate = createServerFn({ method: "POST" })
         .eq("type", dbType);
     }
 
-    const { data: row, error } = await supabaseAdmin
+    const isInitialOutbound = dbType === "pesquisa" || dbType === "fornecedor_inicial";
+    const insertPayload: Record<string, unknown> = {
+      name: data.name,
+      body: data.body,
+      type: persistedType,
+      audience_type: data.audienceType,
+      min_score: dbType === "fornecedor_intervalo" ? data.minScore ?? 0 : null,
+      max_score: dbType === "fornecedor_intervalo" ? data.maxScore ?? 10 : null,
+      is_default: data.isDefault,
+      zenvia_template_id: isInitialOutbound ? data.zenviaTemplateId || null : null,
+    };
+
+    let insertRes = await supabaseAdmin
       .from("message_templates")
-      .insert({
-        name: data.name,
-        body: data.body,
-        type: persistedType,
-        is_default: data.isDefault,
-        zenvia_template_id: dbType === "pesquisa" ? data.zenviaTemplateId || null : null,
-      })
+      .insert(insertPayload as never)
       .select("id")
       .single();
 
-    if (error) throw new Error(error.message);
-    return { ok: true, id: row.id };
+    if (
+      insertRes.error &&
+      (insertRes.error.code === "PGRST204" ||
+        insertRes.error.code === "42703" ||
+        insertRes.error.message?.includes("audience_type"))
+    ) {
+      delete insertPayload.audience_type;
+      insertRes = await supabaseAdmin
+        .from("message_templates")
+        .insert(insertPayload as never)
+        .select("id")
+        .single();
+    }
+
+    if (insertRes.error || !insertRes.data) {
+      throw new Error(insertRes.error?.message || "Erro ao criar modelo.");
+    }
+    return { ok: true, id: insertRes.data.id };
   });
 
 export const updateMessageTemplate = createServerFn({ method: "POST" })
@@ -99,7 +136,13 @@ export const updateMessageTemplate = createServerFn({ method: "POST" })
     await assertRoles(context, ["admin", "operador"]);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    const dbType = mapToDatabaseType(data.type, data.name, data.minScore, data.maxScore);
+    const dbType = mapToDatabaseType(
+      data.type,
+      data.name,
+      data.minScore,
+      data.maxScore,
+      data.audienceType,
+    );
     const persistedType = data.active ? dbType : `inactive:${dbType}`;
 
     if (data.isDefault) {
@@ -110,16 +153,36 @@ export const updateMessageTemplate = createServerFn({ method: "POST" })
         .neq("id", data.id);
     }
 
-    const { error } = await supabaseAdmin
+    const isInitialOutbound = dbType === "pesquisa" || dbType === "fornecedor_inicial";
+    const updatePayload: Record<string, unknown> = {
+      name: data.name,
+      body: data.body,
+      type: persistedType,
+      audience_type: data.audienceType,
+      min_score: dbType === "fornecedor_intervalo" ? data.minScore ?? 0 : null,
+      max_score: dbType === "fornecedor_intervalo" ? data.maxScore ?? 10 : null,
+      is_default: data.isDefault,
+      zenvia_template_id: isInitialOutbound ? data.zenviaTemplateId || null : null,
+    };
+
+    let { error } = await supabaseAdmin
       .from("message_templates")
-      .update({
-        name: data.name,
-        body: data.body,
-        type: persistedType,
-        is_default: data.isDefault,
-        zenvia_template_id: dbType === "pesquisa" ? data.zenviaTemplateId || null : null,
-      })
+      .update(updatePayload as never)
       .eq("id", data.id);
+
+    if (
+      error &&
+      (error.code === "PGRST204" ||
+        error.code === "42703" ||
+        error.message?.includes("audience_type"))
+    ) {
+      delete updatePayload.audience_type;
+      const retry = await supabaseAdmin
+        .from("message_templates")
+        .update(updatePayload as never)
+        .eq("id", data.id);
+      error = retry.error;
+    }
 
     if (error) throw new Error(error.message);
     return { ok: true };
@@ -383,14 +446,14 @@ export const ensureSequenceGreetingTemplate = createServerFn({ method: "POST" })
   });
 
 const TestDispatchSchema = z.object({
-  kind: z.enum(["nps", "aniversario", "campanha", "sair"]),
+  kind: z.enum(["nps", "nps_fornecedor", "aniversario", "campanha", "sair"]),
   templateId: pgUuid("ID de modelo inválido").optional().nullable(),
   phone: z.string().trim().min(8, "Informe um número de WhatsApp válido com DDD."),
   contactName: z.string().trim().max(120).optional(),
   companyName: z.string().trim().max(120).optional(),
   docNum: z.string().trim().max(30).optional(),
   npsMode: z.enum(["full_flow", "question"]).default("full_flow"),
-  questionNumber: z.number().int().min(1).max(6).optional(),
+  questionNumber: z.number().int().min(1).max(10).optional(),
 });
 
 /**
@@ -490,23 +553,35 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
     // Carregar modelos existentes para localizar o template certo
     const { data: allTemplates, error: tplErr } = await supabaseAdmin
       .from("message_templates")
-      .select("id, name, body, type, is_default, zenvia_template_id");
+      .select("*");
 
     if (tplErr) throw new Error(`Erro ao carregar modelos: ${tplErr.message}`);
-    const templatesList = allTemplates ?? [];
+    const templatesList = (allTemplates ?? []) as Array<{
+      id: string;
+      name: string;
+      body: string;
+      type?: string | null;
+      audience_type?: string | null;
+      is_default: boolean;
+      zenvia_template_id?: string | null;
+    }>;
 
-    const matchesKind = (t: { type?: string | null; name?: string | null }) => {
-      if (data.kind === "nps") {
-        return isSequenceTemplate(t.name) || getNormalizedCategory(t.type, t.name) === "inicial";
-      }
+    const matchesKind = (t: { type?: string | null; name?: string | null; audience_type?: string | null }) => {
+      const audience = getTemplateAudience(t);
       const cat = getNormalizedCategory(t.type, t.name);
+      if (data.kind === "nps_fornecedor") {
+        return audience === "supplier" && cat === "inicial";
+      }
+      if (data.kind === "nps") {
+        return audience === "customer" && (isSequenceTemplate(t.name) || cat === "inicial");
+      }
       if (data.kind === "aniversario") {
         return cat === "aniversario_cliente" || cat === "aniversario_empresa";
       }
       if (data.kind === "campanha") {
         return cat === "pontual" || cat === "reativacao";
       }
-      return cat === "sair";
+      return audience === "customer" && cat === "sair";
     };
 
     let selectedTemplate = data.templateId
@@ -582,17 +657,25 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
     }
 
     if (!selectedTemplate) {
-      const label = data.kind === "aniversario" ? "Aniversário" : "Outras Campanhas";
+      const label =
+        data.kind === "nps_fornecedor"
+          ? "NPS Fornecedor"
+          : data.kind === "aniversario"
+            ? "Aniversário"
+            : "Outras Campanhas";
       throw new Error(
         `Nenhum modelo ativo de "${label}" foi encontrado. Crie um modelo nessa aba antes de testar o envio.`,
       );
     }
 
     // Registrar disparo no ambiente 'test' para permitir:
-    // - No NPS: responder OK no WhatsApp e percorrer as 6 perguntas reais pelo webhook
+    // - No NPS Cliente: responder OK no WhatsApp e percorrer as perguntas reais pelo webhook
+    // - No NPS Fornecedor: responder nota de 0 a 10 pelo webhook
     // - Em Aniversário/Campanhas: gerar link rastreável {{link_interacao}} funcional
-    const dispatchCategory =
-      data.kind === "nps"
+    const isSupplierTest = data.kind === "nps_fornecedor";
+    const dispatchCategory = isSupplierTest
+      ? "nps_supplier"
+      : data.kind === "nps"
         ? "nps"
         : data.kind === "aniversario"
           ? "birthday"
@@ -601,7 +684,7 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
     const initialVars = buildTemplateVariables({
       contactName,
       cardName: companyName,
-      docNum: data.kind === "nps" ? parsedDocNum : null,
+      docNum: data.kind === "nps" || isSupplierTest ? parsedDocNum : null,
       formattedDate,
       salespersonName: "Teste Petruz",
       baseUrl,
@@ -611,12 +694,12 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
     let testSurveyId: string | null = null;
     const baseInsertPayload: Record<string, unknown> = {
       sap_doc_entry: null,
-      sap_doc_num: data.kind === "nps" ? parsedDocNum : null,
+      sap_doc_num: data.kind === "nps" || isSupplierTest ? parsedDocNum : null,
       card_code: "TESTE",
       card_name: companyName,
       contact_name: contactName,
       phone: recipientPhone,
-      invoice_date: data.kind === "nps" ? todayIso : null,
+      invoice_date: data.kind === "nps" || isSupplierTest ? todayIso : null,
       invoice_total: null,
       template_id: selectedTemplate.id,
       rendered_message: initialRendered,
@@ -624,6 +707,7 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
       status: "pending",
       environment: "test",
       dispatch_category: dispatchCategory,
+      audience_type: isSupplierTest ? "supplier" : "customer",
       dispatch_date: todayIso,
       schedule_id: null,
     };
@@ -668,7 +752,7 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
     const completeVars = buildTemplateVariables({
       contactName,
       cardName: companyName,
-      docNum: data.kind === "nps" ? parsedDocNum : null,
+      docNum: data.kind === "nps" || isSupplierTest ? parsedDocNum : null,
       formattedDate,
       salespersonName: "Teste Petruz",
       surveyId: testSurveyId,

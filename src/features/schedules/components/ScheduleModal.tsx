@@ -29,12 +29,17 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { isCommercialHour } from "@/core/utils/date.utils";
-import { getNormalizedCategory, isTemplateActive } from "@/features/templates/types";
+import {
+  getNormalizedCategory,
+  getTemplateAudience,
+  isTemplateActive,
+} from "@/features/templates/types";
 import { previewOneOffCampaign } from "../schedules.functions";
 import type { OneOffCampaignPreviewResult } from "../types";
 
 export type DispatchCategory =
   | "nps"
+  | "supplier_nps"
   | "winback"
   | "customer_birthday"
   | "company_anniversary"
@@ -58,7 +63,8 @@ interface ScheduleModalProps {
 }
 
 const DISPATCH_CATEGORIES: Array<{ value: DispatchCategory; label: string }> = [
-  { value: "nps", label: "📊 Pesquisa de Satisfação (NPS — Notas Fiscais SAP)" },
+  { value: "nps", label: "📊 NPS Cliente (Notas Fiscais SAP)" },
+  { value: "supplier_nps", label: "🏭 NPS Fornecedor (Pedidos de Compra SAP)" },
   { value: "winback", label: "🔄 Reativação de clientes inativos" },
   { value: "customer_birthday", label: "🎂 Aniversário do contato do cliente" },
   { value: "company_anniversary", label: "🎉 Aniversário da empresa cliente" },
@@ -109,7 +115,9 @@ export function ScheduleModal({
   const matchingTemplates = templates.filter((template) => {
     if (!isTemplateActive(template)) return false;
     const category = getNormalizedCategory(template.type, template.name);
-    if (dispatchCategory === "nps") return category === "inicial";
+    const audience = getTemplateAudience(template);
+    if (dispatchCategory === "nps") return audience === "customer" && category === "inicial";
+    if (dispatchCategory === "supplier_nps") return audience === "supplier" && category === "inicial";
     if (dispatchCategory === "winback") return category === "reativacao" || category === "pontual";
     if (dispatchCategory === "customer_birthday" || dispatchCategory === "company_anniversary") {
       return category === "aniversario_cliente" || category === "aniversario_empresa";
@@ -120,15 +128,14 @@ export function ScheduleModal({
   const isTimeValid = useMemo(() => isCommercialHour(runTime), [runTime]);
 
   const parsedAudienceCardCodes = useMemo(
-    () =>
-      [
-        ...new Set(
-          audienceCardCodesText
-            .split(/[\s,;]+/)
-            .map((value) => value.trim())
-            .filter(Boolean),
-        ),
-      ],
+    () => [
+      ...new Set(
+        audienceCardCodesText
+          .split(/[\s,;]+/)
+          .map((value) => value.trim())
+          .filter(Boolean),
+      ),
+    ],
     [audienceCardCodesText],
   );
 
@@ -208,11 +215,16 @@ export function ScheduleModal({
     let encodedPeriod = periodType;
     let finalName = name.trim();
 
-    if (dispatchCategory === "nps") {
+    if (dispatchCategory === "nps" || dispatchCategory === "supplier_nps") {
+      let basePeriod = periodType;
       if (periodType === "week") {
-        encodedPeriod = `week:${weekday}`;
+        basePeriod = `week:${weekday}`;
       } else if (periodType === "month") {
-        encodedPeriod = `month:${monthDay}`;
+        basePeriod = `month:${monthDay}`;
+      }
+      encodedPeriod = dispatchCategory === "supplier_nps" ? `supplier:${basePeriod}` : basePeriod;
+      if (dispatchCategory === "supplier_nps" && !finalName.toUpperCase().includes("[FORNECEDOR]")) {
+        finalName = `[FORNECEDOR] ${finalName}`;
       }
     } else if (dispatchCategory === "winback") {
       const days = Math.min(730, Math.max(30, Number(inactivityDays) || 120));
@@ -379,7 +391,7 @@ export function ScheduleModal({
                 <Input
                   id="inactive-days"
                   type="number"
-                  min={15}
+                  min={30}
                   max={730}
                   value={inactivityDays}
                   onChange={(e) => setInactivityDays(e.target.value)}
@@ -396,7 +408,10 @@ export function ScheduleModal({
             {dispatchCategory === "one_off" && (
               <div className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-3.5">
                 <div className="space-y-1.5">
-                  <Label htmlFor="campaign-card-codes" className="text-xs font-semibold text-primary">
+                  <Label
+                    htmlFor="campaign-card-codes"
+                    className="text-xs font-semibold text-primary"
+                  >
                     Clientes da campanha (CardCode SAP)
                   </Label>
                   <textarea
@@ -540,9 +555,7 @@ export function ScheduleModal({
               <div className="space-y-1.5">
                 <Label htmlFor="sch-cap" className="flex items-center justify-between">
                   <span>Limite por Execução</span>
-                  <span className="text-[10px] font-normal text-muted-foreground">
-                    (Opcional)
-                  </span>
+                  <span className="text-[10px] font-normal text-muted-foreground">(Opcional)</span>
                 </Label>
                 <Input
                   id="sch-cap"
@@ -579,8 +592,8 @@ export function ScheduleModal({
                   SAP (<code>U_RecebePesquisa</code>).
                 </li>
                 <li>
-                  Disparos ocorrem <strong>apenas em dias úteis</strong> (08:00 às 18:00),
-                  incluindo no primeiro dia útil os aniversários de sábados, domingos e feriados.
+                  Disparos ocorrem <strong>apenas em dias úteis</strong> (08:00 às 18:00), incluindo
+                  no primeiro dia útil os aniversários de sábados, domingos e feriados.
                 </li>
               </ul>
             </div>

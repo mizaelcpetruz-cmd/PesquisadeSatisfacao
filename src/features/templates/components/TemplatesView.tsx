@@ -26,9 +26,10 @@ import {
   getNormalizedCategory,
   isTemplateActive,
   type MessageTemplateItem,
+  type NpsAudienceType,
 } from "../types";
 
-type TemplatesTab = "nps" | "aniversario" | "campanha" | "sair";
+type TemplatesTab = "nps" | "nps_fornecedor" | "aniversario" | "campanha" | "sair";
 
 export function TemplatesView() {
   const qc = useQueryClient();
@@ -65,6 +66,7 @@ export function TemplatesView() {
       name: string;
       body: string;
       type: string;
+      audienceType: NpsAudienceType;
       minScore?: number | null;
       maxScore?: number | null;
       isDefault: boolean;
@@ -150,6 +152,9 @@ export function TemplatesView() {
     (t) => getSimpleKindFromTemplate(t) === filterTab,
   );
 
+  const countNpsFornecedor = templates.filter(
+    (t) => getSimpleKindFromTemplate(t) === "nps_fornecedor",
+  ).length;
   const countAniversario = templates.filter((t) => getSimpleKindFromTemplate(t) === "aniversario").length;
   const countCampanha = templates.filter((t) => getSimpleKindFromTemplate(t) === "campanha").length;
 
@@ -184,7 +189,8 @@ export function TemplatesView() {
 
       <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as TemplatesTab)}>
         <TabsList className="inline-flex flex-wrap h-auto gap-1 w-fit">
-          <TabsTrigger value="nps">NPS</TabsTrigger>
+          <TabsTrigger value="nps">NPS Cliente</TabsTrigger>
+          <TabsTrigger value="nps_fornecedor">NPS Fornecedor ({countNpsFornecedor})</TabsTrigger>
           <TabsTrigger value="aniversario">Aniversário ({countAniversario})</TabsTrigger>
           <TabsTrigger value="campanha">Outras Campanhas ({countCampanha})</TabsTrigger>
           <TabsTrigger value="sair">Descadastro</TabsTrigger>
@@ -260,8 +266,15 @@ export function TemplatesView() {
 
                         <Badge variant="outline" className="text-[10px]">
                           {(() => {
+                            if (simpleKind === "nps_fornecedor") {
+                              if (rawCat === "intervalo") {
+                                return `NPS Fornecedor · Notas ${t.min_score ?? 0} a ${t.max_score ?? 10}`;
+                              }
+                              if (rawCat === "sair") return "NPS Fornecedor · Descadastro (SAIR)";
+                              return "NPS Fornecedor · Inicial (0 a 10)";
+                            }
                             if (rawCat === "intervalo") return "Legado · Faixa de Notas";
-                            if (simpleKind === "nps") return "Pesquisa NPS · Saudação + 6 Perguntas";
+                            if (simpleKind === "nps") return "NPS Cliente · Saudação + Perguntas";
                             if (simpleKind === "aniversario") return "Aniversário";
                             if (simpleKind === "campanha") return "Outras Campanhas";
                             return "Descadastro (SAIR)";

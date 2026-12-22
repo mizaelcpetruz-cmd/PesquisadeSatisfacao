@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSupabaseAuth, assertRoles } from "@/integrations/supabase/auth-middleware";
 import {
   listClosedInvoices,
+  listPurchaseOrders,
   fetchBusinessPartnersBatch,
   getBusinessPartnerContact,
   clearBpContactCache,
@@ -11,7 +12,11 @@ import {
   hasExplicitSurveyConsent,
 } from "@/integrations/sap/sap-client.server";
 import { formatInvoiceDateUTC } from "@/core/utils/date.utils";
-import type { InvoiceListItem, SaleRow } from "@/integrations/sap/sap.types";
+import type {
+  InvoiceListItem,
+  SaleRow,
+  SupplierPurchaseOrderRow,
+} from "@/integrations/sap/sap.types";
 
 const RangeSchema = z
   .object({
@@ -209,4 +214,77 @@ export const refreshSingleContact = createServerFn({ method: "POST" })
       email: pickEmail(bp),
       recebePesquisa: hasExplicitSurveyConsent(bp?.U_RecebePesquisa).allowed ? "1" : "0",
     };
+  });
+
+/**
+ * Busca Pedidos de Compra no SAP Business One para disparo manual de NPS Fornecedor.
+ * Recomenda-se enviar apenas após recebimento/conclusão (DocumentStatus = bost_Close).
+ */
+export const fetchSupplierPurchaseOrders = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((input: unknown) => RangeSchema.parse(input))
+  .handler(async ({ data, context }): Promise<SupplierPurchaseOrderRow[]> => {
+    await assertRoles(context, ["admin", "operador"]);
+    if (data.forceFresh) {
+      clearBpContactCache();
+    }
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: settings } = await supabaseAdmin
+      .from("app_settings")
+      .select("current_environment")
+      .eq("id", 1)
+      .maybeSingle();
+    const currentEnv = settings?.current_environment || "test";
+
+    const orders = await listPurchaseOrders({
+      from: data.from,
+      to: data.to,
+      includeOpen: true,
+    });
+    if (orders.length === 0) return [];
+
+    const docEntries = orders.map((o) => o.DocEntry);
+    const { data: existingSurveys } = await supabaseAdmin
+      .from("surveys")
+      .select("sap_doc_entry, status, dispatch_category")
+      .in("sap_doc_entry", docEntries)
+      .eq("environment", currentEnv)
+      .eq("dispatch_category", "nps_supplier");
+
+    const surveyStatusMap = new Map<number, "sent" | "answered" | "failed" | "pending">();
+    for (const row of existingSurveys ?? []) {
+      if (row.sap_doc_entry == null) continue;
+      const st = row.status as "sent" | "answered" | "failed" | "pending";
+      const prev = surveyStatusMap.get(row.sap_doc_entry);
+      if (prev === "answered") continue;
+      if (st === "answered" || st === "sent" || !prev) {
+        surveyStatusMap.set(row.sap_doc_entry, st);
+      }
+    }
+
+    const cardCodes = [...new Set(orders.map((o) => o.CardCode).filter(Boolean))];
+    const bpMap = await fetchBusinessPartnersBatch(cardCodes, 8, false);
+
+    return orders.map((po): SupplierPurchaseOrderRow => {
+      const bp = bpMap.get(po.CardCode) ?? null;
+      const isClosed = po.DocumentStatus === "bost_Close";
+      return {
+        docEntry: po.DocEntry,
+        docNum: po.DocNum,
+        docDate: formatInvoiceDateUTC(po.DocDate),
+        cardCode: po.CardCode,
+        cardName: po.CardName,
+        docTotal: Number(po.DocTotal || 0),
+        orderStatus: isClosed ? "closed" : "open",
+        orderStatusLabel: isClosed ? "Concluído / Recebido" : "Em Aberto",
+        phone: pickPhone(bp),
+        contactName: bp?.ContactPerson ?? bp?.CardName ?? null,
+        email: pickEmail(bp),
+        bplId: po.BPL_IDAssignedToInvoice ?? null,
+        bplName: po.BPLName ?? null,
+        recebePesquisa: hasExplicitSurveyConsent(bp?.U_RecebePesquisa).allowed ? "1" : "0",
+        surveyStatus: surveyStatusMap.get(po.DocEntry) || null,
+      };
+    });
   });

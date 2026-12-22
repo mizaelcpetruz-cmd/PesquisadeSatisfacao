@@ -623,7 +623,8 @@ export function SurveysView() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Todos os Disparos</SelectItem>
-                  <SelectItem value="nps">📊 Pesquisa NPS</SelectItem>
+                  <SelectItem value="nps">📊 NPS Cliente</SelectItem>
+                  <SelectItem value="nps_supplier">🏭 NPS Fornecedor</SelectItem>
                   <SelectItem value="winback">🔄 Dias sem Comprar</SelectItem>
                   <SelectItem value="birthday">🎂 Mensagens de Aniversário</SelectItem>
                   <SelectItem value="campaigns">💬 Outras Campanhas</SelectItem>

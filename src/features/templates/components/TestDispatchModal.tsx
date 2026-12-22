@@ -60,8 +60,14 @@ const KIND_OPTIONS: Array<{
 }> = [
   {
     value: "nps",
-    title: "NPS",
-    desc: "Saudação + 6 perguntas em sequência",
+    title: "NPS Cliente",
+    desc: "Saudação + perguntas em sequência",
+    icon: ClipboardList,
+  },
+  {
+    value: "nps_fornecedor",
+    title: "NPS Fornecedor",
+    desc: "Pesquisa 0 a 10 (pedido de compra)",
     icon: ClipboardList,
   },
   {
@@ -91,8 +97,9 @@ function renderPreviewText(
   const today = new Date().toLocaleDateString("pt-BR");
   return text
     .replace(/\{\{\s*nome(?:_cliente)?\s*\}\}/gi, sample.contactName || "Maria")
-    .replace(/\{\{\s*(?:cliente|razao_social)\s*\}\}/gi, sample.companyName || "Supermercado Exemplo")
-    .replace(/\{\{\s*numero_nf\s*\}\}/gi, sample.docNum || "12345")
+    .replace(/\{\{\s*nome_contato\s*\}\}/gi, sample.contactName || "Carlos")
+    .replace(/\{\{\s*(?:cliente|razao_social|fornecedor)\s*\}\}/gi, sample.companyName || "Supermercado Exemplo")
+    .replace(/\{\{\s*(?:numero_nf|numero_pedido)\s*\}\}/gi, sample.docNum || "12345")
     .replace(/\{\{\s*data\s*\}\}/gi, today)
     .replace(/\{\{\s*link_(?:interacao|campanha)\s*\}\}/gi, "https://nps.petruz.com/c/teste");
 }

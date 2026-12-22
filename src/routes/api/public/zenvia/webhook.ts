@@ -18,9 +18,15 @@ import {
 import { readLimitedBody } from "@/core/security/http-safety";
 import {
   getNormalizedCategory,
+  getTemplateAudience,
   getTemplateScoreRange,
   isTemplateActive,
 } from "@/features/templates/types";
+import { getSurveyAudience } from "@/features/surveys/types";
+import {
+  buildTemplateVariables,
+  renderTemplate,
+} from "@/integrations/zenvia/zenvia.server";
 import {
   extractSurveySequenceConfig,
   getCommentStep,
@@ -410,8 +416,10 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
 
           const target = surveys?.[0];
           const surveyStep = target?.survey_step ?? 0;
+          const targetAudience = target ? getSurveyAudience(target) : "customer";
           const isSequence = Boolean(
             target &&
+              targetAudience === "customer" &&
               (surveyStep > 0 ||
                 (target.status !== "answered" &&
                   isSequenceTemplate(target.message_templates?.name))),
@@ -520,10 +528,13 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
             try {
               const { data: allTemplates } = await supabaseAdmin
                 .from("message_templates")
-                .select("id, name, body, type, is_default");
+                .select("*");
 
               const optOutCandidates = (allTemplates ?? []).filter(
-                (t) => isTemplateActive(t) && getNormalizedCategory(t.type, t.name) === "sair",
+                (t) =>
+                  isTemplateActive(t) &&
+                  getNormalizedCategory(t.type, t.name) === "sair" &&
+                  getTemplateAudience(t) === targetAudience,
               );
 
               const optOutTemplate =
@@ -688,11 +699,14 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
                 // 1. Buscar todos os templates do banco
                 const { data: allTemplates } = await supabaseAdmin
                   .from("message_templates")
-                  .select("id, name, body, type, is_default, zenvia_template_id");
+                  .select("*");
 
-                // 2. Filtrar apenas modelos ATIVOS
+                // 2. Filtrar apenas modelos ATIVOS do mesmo público (cliente vs fornecedor)
                 const activeCandidates = (allTemplates ?? [])
-                  .filter((t) => isTemplateActive(t))
+                  .filter(
+                    (t) =>
+                      isTemplateActive(t) && getTemplateAudience(t) === targetAudience,
+                  )
                   .map((t) => ({
                     ...t,
                     range: getTemplateScoreRange(t),
@@ -733,7 +747,13 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
                 const defaultMsg =
                   score >= 9 ? defaultPromoter : score >= 7 ? defaultPassive : defaultDetractor;
 
-                const thankYouText = matchedTemplateBody || defaultMsg;
+                const rawThankYouText = matchedTemplateBody || defaultMsg;
+                const replyVars = buildTemplateVariables({
+                  contactName: target.contact_name,
+                  cardName: target.card_name,
+                  docNum: target.sap_doc_num,
+                });
+                const thankYouText = renderTemplate(rawThankYouText, replyVars);
 
                 await sendWhatsAppText({ to: from, text: thankYouText });
 

@@ -1,7 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth, assertRoles } from "@/integrations/supabase/auth-middleware";
-import { getNormalizedCategory, isTemplateActive } from "@/features/templates/types";
+import {
+  getNormalizedCategory,
+  getTemplateAudience,
+  isTemplateActive,
+} from "@/features/templates/types";
 
 const PG_UUID_REGEX =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -18,6 +22,15 @@ const ScheduleCreateSchema = z.object({
         /^week:[1-5]$/.test(value) ||
         value === "month" ||
         /^month:(?:[1-9]|[12]\d|3[01])$/.test(value) ||
+        [
+          "supplier:yesterday",
+          "supplier:day",
+          "supplier:today",
+          "supplier:week",
+          "supplier:month",
+        ].includes(value) ||
+        /^supplier:week:[1-5]$/.test(value) ||
+        /^supplier:month:(?:[1-9]|[12]\d|3[01])$/.test(value) ||
         /^rel:winback:(?:[3-9]\d|[1-6]\d\d|7[0-2]\d|730)$/.test(value) ||
         ["rel:customer_birthday", "rel:company_anniversary", "rel:one_off"].includes(value),
       "Tipo ou período de agendamento inválido.",
@@ -75,18 +88,22 @@ export const createSchedule = createServerFn({ method: "POST" })
     if (!isTemplateActive(template)) throw new Error("O modelo selecionado está inativo.");
 
     const category = getNormalizedCategory(template.type, template.name);
+    const audience = getTemplateAudience(template);
+    const isSupplierSchedule = data.period.startsWith("supplier:");
     const isBirthdayPeriod =
       data.period === "rel:customer_birthday" || data.period === "rel:company_anniversary";
     const isBirthdayTemplate =
       category === "aniversario_cliente" || category === "aniversario_empresa";
     const isWinbackPeriod = data.period.startsWith("rel:winback");
-    const matchesScheduleCategory = isBirthdayPeriod
-      ? isBirthdayTemplate
-      : isWinbackPeriod
-        ? category === "reativacao" || category === "pontual"
-        : data.period === "rel:one_off"
-          ? category === "pontual"
-          : category === "inicial";
+    const matchesScheduleCategory = isSupplierSchedule
+      ? audience === "supplier" && category === "inicial"
+      : isBirthdayPeriod
+        ? isBirthdayTemplate
+        : isWinbackPeriod
+          ? category === "reativacao" || category === "pontual"
+          : data.period === "rel:one_off"
+            ? category === "pontual"
+            : audience === "customer" && category === "inicial";
 
     if (!matchesScheduleCategory) {
       throw new Error("O modelo selecionado não corresponde ao tipo deste agendamento.");
@@ -108,6 +125,7 @@ export const createSchedule = createServerFn({ method: "POST" })
       template_id: data.templateId,
       audience_card_codes: data.audienceCardCodes,
       run_time: data.runTime,
+      audience_type: isSupplierSchedule ? "supplier" : "customer",
       enabled: true,
     };
     if (data.maxDispatchesPerRun !== undefined) {

@@ -1342,4 +1342,90 @@ describe("Pesquisa de satisfação em sequência (6 perguntas)", () => {
     assert.equal(survey5().survey_step, 7);
     assert.equal(survey5().comment, "Entrega demorou");
   });
+
+  test("fluxo NPS Fornecedor usa escala 0 a 10, variáveis de pedido e templates isolados do NPS Cliente", async () => {
+    const { buildTemplateVariables, renderTemplate } = await import(
+      "@/integrations/zenvia/zenvia.server"
+    );
+    const { getTemplateAudience } = await import("@/features/templates/types");
+    const { getSurveyAudience } = await import("@/features/surveys/types");
+
+    const supVars = buildTemplateVariables({
+      contactName: "Carlos",
+      cardName: "Fornecedor Alpha",
+      docNum: 7788,
+    });
+    assert.equal(supVars.nome_contato, "Carlos");
+    assert.equal(supVars.fornecedor, "Fornecedor Alpha");
+    assert.equal(supVars.numero_pedido, "7788");
+
+    const rendered = renderTemplate(
+      "Olá, {{nome_contato}}! Pedido {{numero_pedido}} com a {{fornecedor}}.",
+      supVars,
+    );
+    assert.equal(rendered, "Olá, Carlos! Pedido 7788 com a Fornecedor Alpha.");
+
+    mockSupabase.reset();
+    zenviaState.reset();
+
+    const supInitial = {
+      id: "tpl-sup-init",
+      name: "[FORNECEDOR] Inicial",
+      type: "fornecedor_inicial",
+      audience_type: "supplier",
+      body: "Olá {{nome_contato}}! Pedido {{numero_pedido}}.",
+      active: true,
+    };
+    const supDetractor = {
+      id: "tpl-sup-det",
+      name: "[FORNECEDOR] Detratores",
+      type: "fornecedor_intervalo",
+      audience_type: "supplier",
+      min_score: 0,
+      max_score: 6,
+      body: "Obrigado {{nome_contato}}, vamos analisar o pedido {{numero_pedido}}.",
+      active: true,
+    };
+    const custDetractor = {
+      id: "tpl-cust-det",
+      name: "Resposta Cliente 0-6",
+      type: "resposta_ruim",
+      audience_type: "customer",
+      min_score: 0,
+      max_score: 6,
+      body: "RESPOSTA CLIENTE NAO DEVE SER USADA",
+      is_default: true,
+      active: true,
+    };
+    mockSupabase.tables.message_templates.push(supInitial, supDetractor, custDetractor);
+
+    assert.equal(getTemplateAudience(supInitial), "supplier");
+    assert.equal(getTemplateAudience(custDetractor), "customer");
+
+    mockSupabase.tables.surveys.push({
+      id: "survey-sup-1",
+      card_code: "F001",
+      card_name: "Fornecedor Alpha",
+      contact_name: "Carlos",
+      sap_doc_num: 7788,
+      phone: `+${phone}`,
+      status: "sent",
+      sent_at: new Date().toISOString(),
+      template_id: supInitial.id,
+      dispatch_category: "nps_supplier",
+      audience_type: "supplier",
+      environment: "production",
+      score: null,
+      comment: null,
+      answered_at: null,
+      survey_step: 0,
+      answers: {},
+    });
+    assert.equal(getSurveyAudience(mockSupabase.tables.surveys[0] as any), "supplier");
+
+    const replyText = await reply("4");
+    assert.equal(replyText, "Obrigado Carlos, vamos analisar o pedido 7788.");
+    assert.equal(mockSupabase.tables.surveys[0].status, "answered");
+    assert.equal(mockSupabase.tables.surveys[0].score, 4);
+  });
 });

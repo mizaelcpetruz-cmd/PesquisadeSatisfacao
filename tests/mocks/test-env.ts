@@ -469,8 +469,11 @@ export function buildTemplateVariables(params: {
 
   return {
     nome,
+    nome_contato: (params.contactName || params.cardName || "Fornecedor").trim(),
     cliente,
+    fornecedor: cliente,
     numero_nf,
+    numero_pedido: numero_nf,
     data,
     vendedor,
     link_interacao,

@@ -22,6 +22,7 @@ export interface SurveyRecord {
   bpl_name?: string | null;
   environment: "test" | "production";
   dispatch_category?: SurveyDispatchCategory | null;
+  audience_type?: "customer" | "supplier" | string | null;
   sent_at: string | null;
   answered_at: string | null;
   retry_count?: number;
@@ -41,16 +42,47 @@ export function isTestSurvey(s: Pick<SurveyRecord, "environment" | "card_code">)
   return s.environment === "test" || (s.card_code ?? "").toUpperCase() === "TESTE";
 }
 
-export type SurveyDispatchCategory = "nps" | "winback" | "birthday" | "campaigns";
+export type SurveyDispatchCategory =
+  | "nps"
+  | "nps_supplier"
+  | "winback"
+  | "birthday"
+  | "campaigns";
+
+export function getSurveyAudience(s: {
+  audience_type?: string | null;
+  dispatch_category?: string | null;
+  message_templates?: { name?: string | null; type?: string | null; audience_type?: string | null } | null;
+}): "customer" | "supplier" {
+  if (s.audience_type === "supplier" || s.dispatch_category === "nps_supplier") {
+    return "supplier";
+  }
+  if (s.message_templates?.audience_type === "supplier") return "supplier";
+  const tplType = (s.message_templates?.type || "").toLowerCase();
+  const tplName = (s.message_templates?.name || "").toLowerCase();
+  if (
+    tplType.includes("fornecedor") ||
+    tplType.includes("supplier") ||
+    tplName.includes("[fornecedor]") ||
+    tplName.includes("[nps fornecedor]")
+  ) {
+    return "supplier";
+  }
+  return "customer";
+}
 
 export function getSurveyDispatchCategory(s: SurveyRecord): SurveyDispatchCategory {
   if (
     s.dispatch_category === "winback" ||
     s.dispatch_category === "birthday" ||
     s.dispatch_category === "campaigns" ||
+    s.dispatch_category === "nps_supplier" ||
     s.dispatch_category === "nps"
   ) {
     return s.dispatch_category;
+  }
+  if (getSurveyAudience(s) === "supplier") {
+    return "nps_supplier";
   }
   const tplName = (s.message_templates?.name || "").toLowerCase();
   const tplType = (s.message_templates?.type || "").toLowerCase();
@@ -84,6 +116,7 @@ export function getSurveyDispatchCategory(s: SurveyRecord): SurveyDispatchCatego
 }
 
 export function getSurveyDispatchCategoryLabel(cat: SurveyDispatchCategory): string {
+  if (cat === "nps_supplier") return "🏭 NPS Fornecedor";
   if (cat === "winback") return "🔄 Dias sem Comprar";
   if (cat === "birthday") return "🎂 Aniversário";
   if (cat === "campaigns") return "💬 Outras Campanhas";
@@ -91,6 +124,7 @@ export function getSurveyDispatchCategoryLabel(cat: SurveyDispatchCategory): str
 }
 
 export function getSurveyDispatchCategoryPlainLabel(cat: SurveyDispatchCategory): string {
+  if (cat === "nps_supplier") return "NPS Fornecedor";
   if (cat === "winback") return "Dias sem Comprar";
   if (cat === "birthday") return "Aniversário";
   if (cat === "campaigns") return "Outras Campanhas";

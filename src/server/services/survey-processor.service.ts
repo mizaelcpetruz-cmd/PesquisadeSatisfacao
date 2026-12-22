@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   listClosedInvoices,
+  listPurchaseOrders,
   getBusinessPartnerContact,
   pickPhone,
   hasExplicitSurveyConsent,
@@ -264,16 +265,19 @@ export class SurveyProcessorService {
       }
 
       const periodStr = (sch.period as string) || "day";
+      const isSupplierSchedule = periodStr.startsWith("supplier:");
+      const effectivePeriod = isSupplierSchedule ? periodStr.slice("supplier:".length) : periodStr;
       const isRelationshipSchedule =
-        periodStr.startsWith("rel:") ||
-        /\[(REATIVA|ANIVERS|PONTUAL)/i.test(sch.name || "");
+        !isSupplierSchedule &&
+        (periodStr.startsWith("rel:") ||
+          /\[(REATIVA|ANIVERS|PONTUAL)/i.test(sch.name || ""));
 
       if (!isRelationshipSchedule) {
         // Verificação para agendamentos da semana vigente ("week:1" a "week:5" ou "week")
-        if (periodStr.startsWith("week")) {
+        if (effectivePeriod.startsWith("week")) {
           let targetWeekday = 5; // Padrão: Sexta-feira
-          if (periodStr.includes(":")) {
-            targetWeekday = parseInt(periodStr.split(":")[1], 10);
+          if (effectivePeriod.includes(":")) {
+            targetWeekday = parseInt(effectivePeriod.split(":")[1], 10);
           }
           if (curDayOfWeek !== targetWeekday) {
             continue;
@@ -281,10 +285,10 @@ export class SurveyProcessorService {
         }
 
         // Verificação para agendamentos do mês vigente ("month:1" a "month:31" ou "month")
-        if (periodStr.startsWith("month")) {
+        if (effectivePeriod.startsWith("month")) {
           let targetMonthDay = 20; // Padrão dia 20
-          if (periodStr.includes(":")) {
-            targetMonthDay = parseInt(periodStr.split(":")[1], 10);
+          if (effectivePeriod.includes(":")) {
+            targetMonthDay = parseInt(effectivePeriod.split(":")[1], 10);
           }
           if (curDay !== targetMonthDay) {
             continue;
@@ -406,6 +410,187 @@ export class SurveyProcessorService {
       };
 
       try {
+        if (isSupplierSchedule) {
+          const tpl = (
+            sch as {
+              message_templates?: {
+                id: string;
+                name: string;
+                type?: string | null;
+                body: string;
+                zenvia_template_id?: string | null;
+              } | null;
+            }
+          ).message_templates;
+
+          if (!tpl) {
+            throw new Error("Agendamento de NPS Fornecedor sem modelo vinculado.");
+          }
+
+          let gran: Granularity = "day";
+          let refDate = todayStr;
+          if (effectivePeriod === "yesterday") {
+            const yest = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+            refDate = getBrazilDateString(yest);
+            gran = "day";
+          } else if (effectivePeriod.startsWith("week")) {
+            gran = "week";
+          } else if (effectivePeriod.startsWith("month")) {
+            gran = "month";
+          }
+          const range = resolveDateRange(gran, refDate);
+          const closedOrders = await listPurchaseOrders({
+            from: range.from,
+            to: range.to,
+            includeOpen: false,
+          });
+
+          const docEntries = closedOrders.map((o) => o.DocEntry);
+          const alreadySentSet = new Set<number>();
+          if (docEntries.length > 0) {
+            const { data: existingRows } = await supabaseAdmin
+              .from("surveys")
+              .select("sap_doc_entry")
+              .in("sap_doc_entry", docEntries)
+              .eq("environment", currentEnv)
+              .eq("dispatch_category", "nps_supplier")
+              .in("status", ["pending", "sent", "answered"]);
+            for (const r of existingRows ?? []) {
+              if (r.sap_doc_entry != null) alreadySentSet.add(r.sap_doc_entry);
+            }
+          }
+
+          let sEligible = 0;
+          let sSent = 0;
+          let sFailed = 0;
+          let sAlready = 0;
+          let sRemaining = 0;
+
+          for (const po of closedOrders) {
+            if (alreadySentSet.has(po.DocEntry)) {
+              sAlready += 1;
+              continue;
+            }
+            const bp = await getBusinessPartnerContact(po.CardCode);
+            const phoneCheck = validateAndFormatE164Mobile(pickPhone(bp));
+            if (!phoneCheck.valid || !phoneCheck.e164) {
+              excluded.invalidPhone += 1;
+              continue;
+            }
+            sEligible += 1;
+            if (limitApplied !== null && sSent >= limitApplied) {
+              sRemaining += 1;
+              continue;
+            }
+
+            const contactName = bp?.ContactPerson || bp?.CardName || po.CardName;
+            const vars = buildTemplateVariables({
+              contactName,
+              cardName: po.CardName,
+              docNum: po.DocNum,
+              formattedDate: formatLocalizedDate(po.DocDate),
+              baseUrl,
+            });
+            const rendered = renderTemplate(tpl.body, vars);
+
+            const insPayload: Record<string, unknown> = {
+              sap_doc_entry: po.DocEntry,
+              sap_doc_num: po.DocNum,
+              card_code: po.CardCode,
+              card_name: po.CardName,
+              contact_name: contactName,
+              phone: phoneCheck.e164,
+              invoice_date: formatInvoiceDateUTC(po.DocDate),
+              invoice_total: Number(po.DocTotal || 0),
+              bpl_id: po.BPL_IDAssignedToInvoice ?? 1,
+              bpl_name: po.BPLName ?? null,
+              template_id: tpl.id,
+              rendered_message: rendered,
+              status: "pending",
+              environment: currentEnv,
+              dispatch_category: "nps_supplier",
+              audience_type: "supplier",
+              dispatch_date: todayStr,
+              schedule_id: sch.id,
+            };
+
+            let ins = await supabaseAdmin
+              .from("surveys")
+              .insert(insPayload as never)
+              .select("id")
+              .single();
+            if (
+              ins.error &&
+              (ins.error.code === "PGRST204" ||
+                ins.error.code === "42703" ||
+                ins.error.message?.includes("audience_type"))
+            ) {
+              delete insPayload.audience_type;
+              ins = await supabaseAdmin
+                .from("surveys")
+                .insert(insPayload as never)
+                .select("id")
+                .single();
+            }
+            if (ins.error || !ins.data) {
+              sFailed += 1;
+              continue;
+            }
+
+            try {
+              const sendRes = tpl.zenvia_template_id
+                ? await sendWhatsAppTemplate({
+                    to: phoneCheck.e164,
+                    templateId: tpl.zenvia_template_id,
+                    fields: vars,
+                  })
+                : await sendWhatsAppText({
+                    to: phoneCheck.e164,
+                    text: rendered,
+                  });
+              await supabaseAdmin
+                .from("surveys")
+                .update({
+                  status: "sent",
+                  zenvia_message_id: sendRes.id,
+                  sent_at: new Date().toISOString(),
+                })
+                .eq("id", ins.data.id);
+              sSent += 1;
+            } catch (sendErr: unknown) {
+              const errMsg = sendErr instanceof Error ? sendErr.message : String(sendErr);
+              await supabaseAdmin
+                .from("surveys")
+                .update({ status: "failed", error_message: errMsg })
+                .eq("id", ins.data.id);
+              sFailed += 1;
+            }
+          }
+
+          const supSummary: ScheduleExecutionSummary = {
+            scheduleId: sch.id,
+            schedule: sch.name,
+            executedAt: now.toISOString(),
+            category: "nps",
+            eligible: sEligible,
+            sent: sSent,
+            failed: sFailed,
+            alreadySent: sAlready,
+            remainingByLimit: sRemaining,
+            limitApplied,
+            excluded,
+          };
+          await SurveyProcessorService.finalizeScheduleExecution({
+            scheduleId: sch.id,
+            periodStr,
+            now,
+            summary: supSummary,
+            markRunCompleted: sRemaining === 0 || sSent === 0,
+          });
+          summary.push(supSummary);
+          continue;
+        }
+
         const tpl = (
           sch as {
             message_templates?: {

@@ -1,3 +1,5 @@
+export type NpsAudienceType = "customer" | "supplier";
+
 export type TemplateCategory =
   | "inicial"
   | "intervalo"
@@ -26,12 +28,30 @@ export interface MessageTemplateItem {
   body: string;
   is_default: boolean;
   type?: string;
+  audience_type?: NpsAudienceType | string | null;
   min_score?: number | null;
   max_score?: number | null;
   zenvia_template_id?: string | null;
   active?: boolean;
   channel?: string;
   created_at?: string;
+}
+
+export function getTemplateAudience(tpl: {
+  audience_type?: string | null;
+  type?: string | null;
+  name?: string | null;
+}): NpsAudienceType {
+  if (tpl.audience_type === "supplier") return "supplier";
+  const baseType = getBaseType(tpl.type).toLowerCase();
+  if (baseType.startsWith("fornecedor_") || baseType.startsWith("supplier_")) {
+    return "supplier";
+  }
+  const cleanName = (tpl.name || "").toLowerCase();
+  if (cleanName.includes("[fornecedor]") || cleanName.includes("[nps fornecedor]")) {
+    return "supplier";
+  }
+  return "customer";
 }
 
 export interface ScoreRange {
@@ -69,7 +89,9 @@ export function getNormalizedCategory(
   type?: string | null,
   name?: string | null,
 ): TemplateCategory {
-  const base = getBaseType(type).toLowerCase();
+  const base = getBaseType(type)
+    .toLowerCase()
+    .replace(/^(?:fornecedor_|supplier_)/, "");
 
   if (base === "reativacao" || base === "winback") return "reativacao";
   if (base === "aniversario_cliente" || base === "customer_birthday") return "aniversario_cliente";

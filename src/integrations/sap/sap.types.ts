@@ -82,3 +82,37 @@ export interface SaleRow {
   recebePesquisa?: string | number | null;
   surveyStatus?: "sent" | "answered" | "failed" | "pending" | null;
 }
+
+export interface PurchaseOrderListItem {
+  DocEntry: number;
+  DocNum: number;
+  DocDate: string;
+  CardCode: string;
+  CardName: string;
+  DocTotal: number;
+  DocumentStatus: string;
+  Cancelled?: string;
+  CancelStatus?: string;
+  BPL_IDAssignedToInvoice?: number | null;
+  BPLName?: string | null;
+  ContactPersonCode?: number | null;
+  [key: string]: unknown;
+}
+
+export interface SupplierPurchaseOrderRow {
+  docEntry: number;
+  docNum: number;
+  docDate: string;
+  cardCode: string;
+  cardName: string;
+  docTotal: number;
+  orderStatus: "closed" | "open";
+  orderStatusLabel: string;
+  phone: string | null;
+  contactName: string | null;
+  email: string | null;
+  bplId?: number | null;
+  bplName?: string | null;
+  recebePesquisa?: string | number | null;
+  surveyStatus?: "sent" | "answered" | "failed" | "pending" | null;
+}
