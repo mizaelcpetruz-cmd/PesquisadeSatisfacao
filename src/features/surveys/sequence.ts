@@ -83,8 +83,23 @@ export const DEFAULT_SURVEY_SEQUENCE_CONFIG: SurveySequenceConfig = {
   thanksImprove: THANKS_IMPROVE,
 };
 
+export const MIN_SURVEY_QUESTIONS = 1;
+export const MAX_SURVEY_QUESTIONS = 10;
+
 export const COMMENT_STEP = SURVEY_QUESTIONS.length + 1;
 export const DONE_STEP = COMMENT_STEP + 1;
+
+export function getCommentStep(
+  config: SurveySequenceConfig = DEFAULT_SURVEY_SEQUENCE_CONFIG,
+): number {
+  return config.questions.length + 1;
+}
+
+export function getDoneStep(
+  config: SurveySequenceConfig = DEFAULT_SURVEY_SEQUENCE_CONFIG,
+): number {
+  return config.questions.length + 2;
+}
 const LOW_SCORE_MAX = 6;
 /** Evita conversa infinita com a resposta automática do WhatsApp do cliente. */
 const MAX_INVALID_REPLIES = 2;
@@ -109,16 +124,29 @@ export function normalizeSurveySequenceConfig(raw: unknown): SurveySequenceConfi
   const input = (raw && typeof raw === "object" ? raw : {}) as Partial<SurveySequenceConfig>;
   const rawQuestions = Array.isArray(input.questions) ? input.questions : [];
 
-  const questions: SurveyQuestionItem[] = SURVEY_QUESTIONS.map((def, idx) => {
-    const match =
-      rawQuestions.find((q) => q && typeof q === "object" && q.key === def.key) ??
-      rawQuestions[idx];
-    const label =
-      typeof match?.label === "string" && match.label.trim() ? match.label.trim() : def.label;
-    const text =
-      typeof match?.text === "string" && match.text.trim() ? match.text.trim() : def.text;
-    return { key: def.key, label, text };
-  });
+  const questions: SurveyQuestionItem[] =
+    rawQuestions.length > 0
+      ? rawQuestions.slice(0, MAX_SURVEY_QUESTIONS).map((item, idx) => {
+          const def = SURVEY_QUESTIONS[idx];
+          const rawKey =
+            item && typeof item === "object" && typeof item.key === "string" && item.key.trim()
+              ? item.key.trim()
+              : def?.key ?? `pergunta_${idx + 1}`;
+          const label =
+            item && typeof item === "object" && typeof item.label === "string" && item.label.trim()
+              ? item.label.trim()
+              : def?.label ?? `Pergunta ${idx + 1}`;
+          const text =
+            item && typeof item === "object" && typeof item.text === "string" && item.text.trim()
+              ? item.text.trim()
+              : def?.text ?? `Como você avalia o item ${idx + 1}?`;
+          return { key: rawKey, label, text };
+        })
+      : SURVEY_QUESTIONS.map((def) => ({
+          key: def.key,
+          label: def.label,
+          text: def.text,
+        }));
 
   return {
     questions,
@@ -233,6 +261,8 @@ export function nextSurveyMove(
 ): SurveyMove | null {
   const { step, answers } = state;
   const questions = config.questions;
+  const commentStep = getCommentStep(config);
+  const doneStep = getDoneStep(config);
 
   if (step === 0) {
     return wantsToStart(text, buttonPayload)
@@ -268,16 +298,16 @@ export function nextSurveyMove(
     const hasLowScore = scoredAnswers(updated, config).some((a) => a.score <= LOW_SCORE_MAX);
     return hasLowScore
       ? {
-          step: COMMENT_STEP,
+          step: commentStep,
           answers: updated,
           reply: config.commentRequest,
           replyButtons: COMMENT_REPLY_BUTTONS,
           finished: true,
         }
-      : { step: DONE_STEP, answers: updated, reply: config.thanksPositive, finished: true };
+      : { step: doneStep, answers: updated, reply: config.thanksPositive, finished: true };
   }
 
-  if (step === COMMENT_STEP && (text.trim() || buttonPayload?.trim())) {
+  if (step === commentStep && (text.trim() || buttonPayload?.trim())) {
     const cleanText = normalize(text);
     const cleanPayload = normalize(buttonPayload || "");
 
@@ -285,7 +315,7 @@ export function nextSurveyMove(
       cleanPayload === COMMENT_YES_BUTTON_ID || /^(sim|s)$/i.test(cleanText);
     if (wantsToComment) {
       return {
-        step: COMMENT_STEP,
+        step: commentStep,
         answers,
         reply: COMMENT_PROMPT_REPLY,
       };
@@ -296,7 +326,7 @@ export function nextSurveyMove(
       /^(nao|n|nao comentar|prefiro nao comentar)$/.test(cleanText) ||
       /nao (quero )?comentar|^nao quero\W*$/.test(cleanText);
     return {
-      step: DONE_STEP,
+      step: doneStep,
       answers,
       reply: config.thanksImprove,
       comment: declined ? undefined : text.trim(),
@@ -322,7 +352,11 @@ export function averageScore(scores: number[]): number | null {
   return Math.round((scores.reduce((sum, n) => sum + n, 0) / scores.length) * 10) / 10;
 }
 
-/** As 6 perguntas foram respondidas. */
-export function isSequenceFinished(answers: SurveyAnswers | null | undefined): boolean {
-  return SURVEY_QUESTIONS.every((q) => answers?.[q.key] !== undefined);
+/** Todas as perguntas configuradas foram respondidas. */
+export function isSequenceFinished(
+  answers: SurveyAnswers | null | undefined,
+  config: SurveySequenceConfig = DEFAULT_SURVEY_SEQUENCE_CONFIG,
+): boolean {
+  const questions = config.questions.length > 0 ? config.questions : SURVEY_QUESTIONS;
+  return questions.every((q) => answers?.[q.key] !== undefined);
 }

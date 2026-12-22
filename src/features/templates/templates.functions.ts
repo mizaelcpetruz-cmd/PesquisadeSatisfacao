@@ -265,7 +265,10 @@ const SequenceQuestionItemSchema = z.object({
 });
 
 const SurveySequenceConfigSchema = z.object({
-  questions: z.array(SequenceQuestionItemSchema).length(6, "Devem existir exatamente 6 perguntas."),
+  questions: z
+    .array(SequenceQuestionItemSchema)
+    .min(1, "Deve existir pelo menos 1 pergunta.")
+    .max(10, "Permitido no máximo 10 perguntas."),
   scaleHint: z.string().trim().min(5, "A orientação da escala deve ter no mínimo 5 caracteres").max(400),
   commentRequest: z.string().trim().min(5, "O pedido de comentário deve ter no mínimo 5 caracteres").max(800),
   thanksPositive: z.string().trim().min(5, "A mensagem de agradecimento positivo deve ter no mínimo 5 caracteres").max(800),

@@ -1289,4 +1289,57 @@ describe("Pesquisa de satisfação em sequência (6 perguntas)", () => {
     assert.equal(formatPhoneForCsv("91985439179"), "(91) 98543-9179");
     assert.equal(formatPhoneForCsv(""), "");
   });
+
+  test("suporta quantidade configurável de perguntas NPS (ex: 5 perguntas e até 10)", async () => {
+    const {
+      extractSurveySequenceConfig,
+      getCommentStep,
+      getDoneStep,
+      isSequenceFinished,
+    } = await import("@/features/surveys/sequence");
+
+    const custom5 = extractSurveySequenceConfig({
+      survey_sequence_config: {
+        questions: [
+          { key: "produto", label: "Q1", text: "Pergunta 1?" },
+          { key: "entrega", label: "Q2", text: "Pergunta 2?" },
+          { key: "recebimento", label: "Q3", text: "Pergunta 3?" },
+          { key: "atendimento", label: "Q4", text: "Pergunta 4?" },
+          { key: "pagamento", label: "Q5", text: "Pergunta 5?" },
+        ],
+      },
+    });
+    assert.equal(custom5.questions.length, 5);
+    assert.equal(getCommentStep(custom5), 6);
+    assert.equal(getDoneStep(custom5), 7);
+
+    const custom12 = extractSurveySequenceConfig({
+      survey_sequence_config: {
+        questions: Array.from({ length: 12 }, (_, i) => ({
+          key: `p_${i + 1}`,
+          label: `Item ${i + 1}`,
+          text: `Como avalia item ${i + 1}?`,
+        })),
+      },
+    });
+    assert.equal(custom12.questions.length, 10);
+
+    const survey5 = startSurvey();
+    mockSupabase.tables.app_settings[0] = {
+      ...(mockSupabase.tables.app_settings[0] ?? { id: 1 }),
+      survey_sequence_config: custom5,
+    };
+
+    assert.match((await reply("OK"))!, /Pergunta 1 de 5/);
+    for (let i = 1; i <= 4; i++) {
+      assert.match((await reply("9"))!, new RegExp(`Pergunta ${i + 1} de 5`));
+    }
+    assert.match((await reply("4"))!, /contar brevemente/);
+    assert.equal(survey5().survey_step, 6);
+    assert.equal(isSequenceFinished(survey5().answers, custom5), true);
+
+    assert.match((await reply("Entrega demorou"))!, /Agradecemos/);
+    assert.equal(survey5().survey_step, 7);
+    assert.equal(survey5().comment, "Entrega demorou");
+  });
 });

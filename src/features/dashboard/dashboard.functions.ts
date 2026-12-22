@@ -281,9 +281,9 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
       const scores = items
         .filter((s) => s.score != null && typeof s.score === "number")
         .map((s) => s.score!);
-      const answered =
-        scores.length +
-        items.filter((s) => s.score == null && isSequenceFinished(s.answers)).length;
+        const answered =
+          scores.length +
+          items.filter((s) => s.score == null && isSequenceFinished(s.answers, sequenceConfig)).length;
       const questionAverages = sequenceConfig.questions.map((q) => {
         const values = items
           .map((s) => s.answers?.[q.key])
@@ -517,7 +517,7 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
 
         const hasInteraction =
           category === "nps"
-            ? typeof s.score === "number" || isSequenceFinished(s.answers)
+            ? typeof s.score === "number" || isSequenceFinished(s.answers, sequenceConfig)
             : getSurveyTotalClicks(s) > 0 ||
               s.score != null ||
               Boolean(s.comment && s.comment.trim().length > 0);

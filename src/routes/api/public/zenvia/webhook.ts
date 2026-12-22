@@ -22,9 +22,9 @@ import {
   isTemplateActive,
 } from "@/features/templates/types";
 import {
-  COMMENT_STEP,
-  DONE_STEP,
   extractSurveySequenceConfig,
+  getCommentStep,
+  getDoneStep,
   isClearOptOut,
   isSequenceTemplate,
   nextSurveyMove,
@@ -416,8 +416,25 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
                 (target.status !== "answered" &&
                   isSequenceTemplate(target.message_templates?.name))),
           );
+
+          const sequenceConfig = isSequence
+            ? extractSurveySequenceConfig(
+                (
+                  (
+                    await supabaseAdmin
+                      .from("app_settings")
+                      .select("*")
+                      .eq("id", 1)
+                      .maybeSingle()
+                  ).data ?? null
+                ) as Record<string, unknown> | null,
+              )
+            : null;
+          const commentStep = sequenceConfig ? getCommentStep(sequenceConfig) : 0;
+          const doneStep = sequenceConfig ? getDoneStep(sequenceConfig) : 0;
+
           const isCommentReply =
-            isSequence && surveyStep === COMMENT_STEP && !isClearOptOut(text);
+            isSequence && surveyStep === commentStep && !isClearOptOut(text);
 
           // 2.1 Verificar se o cliente enviou comando de OPT-OUT ("Sair", "Parar", "Cancelar", etc. ou botão de saída)
           const isOptOut =
@@ -427,7 +444,7 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
             if (target && isSequence) {
               await supabaseAdmin
                 .from("surveys")
-                .update({ survey_step: DONE_STEP })
+                .update({ survey_step: doneStep })
                 .eq("id", target.id);
             }
 
@@ -525,18 +542,10 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
             return new Response("ok", { status: 200 });
           }
 
-          // 2.2 Pesquisa em sequência (6 perguntas)
-          if (target && isSequence) {
+          // 2.2 Pesquisa em sequência (1 a 10 perguntas configuráveis)
+          if (target && isSequence && sequenceConfig) {
             console.log(
               `[WEBHOOK] Pesquisa localizada (${target.id}) | stepAtual=${surveyStep} | template=${target.message_templates?.name || "?"}`,
-            );
-            const { data: rawSettings } = await supabaseAdmin
-              .from("app_settings")
-              .select("*")
-              .eq("id", 1)
-              .maybeSingle();
-            const sequenceConfig = extractSurveySequenceConfig(
-              (rawSettings ?? null) as Record<string, unknown> | null,
             );
 
             const answers = (target.answers ?? {}) as SurveyAnswers;
@@ -627,7 +636,7 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
                 }),
               });
               // O cliente não recebeu a próxima pergunta: volta a etapa para ele poder responder de novo
-              if (move.step !== DONE_STEP) {
+              if (move.step !== doneStep) {
                 await supabaseAdmin
                   .from("surveys")
                   .update({

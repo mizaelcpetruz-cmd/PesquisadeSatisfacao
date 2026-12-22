@@ -29,6 +29,9 @@ import {
   DEFAULT_SEQUENCE_GREETING_BODY,
   DEFAULT_SEQUENCE_GREETING_NAME,
   DEFAULT_SURVEY_SEQUENCE_CONFIG,
+  MAX_SURVEY_QUESTIONS,
+  MIN_SURVEY_QUESTIONS,
+  SURVEY_QUESTIONS,
   formatSequenceQuestionMessage,
   isSequenceTemplate,
   type SurveySequenceConfig,
@@ -193,6 +196,33 @@ export function SurveySequenceEditor({
     }));
   };
 
+  const handleQuestionCountChange = (rawCount: string) => {
+    const nextCount = Math.min(
+      MAX_SURVEY_QUESTIONS,
+      Math.max(MIN_SURVEY_QUESTIONS, Number(rawCount) || MIN_SURVEY_QUESTIONS),
+    );
+    setForm((prev) => {
+      const current = prev.questions;
+      if (nextCount === current.length) return prev;
+      if (nextCount < current.length) {
+        return { ...prev, questions: current.slice(0, nextCount) };
+      }
+      const nextQuestions = [...current];
+      for (let i = current.length; i < nextCount; i += 1) {
+        const defaultDef = SURVEY_QUESTIONS[i];
+        nextQuestions.push({
+          key: defaultDef?.key ?? `pergunta_${i + 1}`,
+          label: "",
+          text: "",
+        });
+      }
+      return { ...prev, questions: nextQuestions };
+    });
+    if (previewIndex >= nextCount) {
+      setPreviewIndex(nextCount - 1);
+    }
+  };
+
   const handleSelectZenvia = (tplId: string) => {
     setGreetingZenviaId(tplId);
     const found = zenviaTemplates.find((t) => t.id === tplId);
@@ -215,6 +245,27 @@ export function SurveySequenceEditor({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const invalidIdx = form.questions.findIndex(
+      (q) => !q.label.trim() || !q.text.trim(),
+    );
+    if (invalidIdx !== -1) {
+      setSubTab("perguntas");
+      setPreviewIndex(invalidIdx);
+      toast.error(
+        `Preencha o "Nome no painel" e a "Pergunta enviada no WhatsApp" da Pergunta ${invalidIdx + 1} antes de salvar.`,
+      );
+      return;
+    }
+    if (
+      !form.scaleHint.trim() ||
+      !form.commentRequest.trim() ||
+      !form.thanksPositive.trim() ||
+      !form.thanksImprove.trim()
+    ) {
+      setSubTab("encerramento");
+      toast.error("Preencha todos os textos da aba Escala e Encerramento antes de salvar.");
+      return;
+    }
     saveAllMutation.mutate();
   };
 
@@ -254,7 +305,7 @@ export function SurveySequenceEditor({
               1. Saudação
             </TabsTrigger>
             <TabsTrigger value="perguntas" className="text-xs">
-              2. As 6 Perguntas
+              2. Perguntas ({form.questions.length})
             </TabsTrigger>
             <TabsTrigger value="encerramento" className="text-xs">
               3. Escala e Encerramento
@@ -561,8 +612,9 @@ export function SurveySequenceEditor({
                 <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-3.5 py-2.5">
                   <span className="text-xs text-muted-foreground">
                     Depois que o cliente tocar em <strong>Começar</strong> (ou responder{" "}
-                    <strong>OK</strong> / <strong>sim</strong>), o sistema envia as 6 perguntas em
-                    sequência.
+                    <strong>OK</strong> / <strong>sim</strong>), o sistema envia as{" "}
+                    {form.questions.length}{" "}
+                    {form.questions.length === 1 ? "pergunta" : "perguntas"} em sequência.
                   </span>
                   <Button
                     type="button"
@@ -571,24 +623,45 @@ export function SurveySequenceEditor({
                     onClick={() => setSubTab("perguntas")}
                     className="h-7 text-xs shrink-0 ml-3"
                   >
-                    Editar as 6 perguntas →
+                    Editar perguntas ({form.questions.length}) →
                   </Button>
                 </div>
               </CardContent>
             </Card>
           )}
 
-          {/* PASSO 2: AS 6 PERGUNTAS */}
+          {/* PASSO 2: PERGUNTAS CONFIGURÁVEIS (1 A 10) */}
           {subTab === "perguntas" && (
             <Card className="shadow-sm border-border/60">
-              <CardHeader className="pb-3 border-b border-border/40">
-                <CardTitle className="text-base font-semibold">
-                  As 6 Perguntas da Pesquisa (Notas de 1 a 10)
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Enviadas automaticamente uma por vez após o cliente tocar em Começar (ou responder
-                  OK/sim) na saudação.
-                </CardDescription>
+              <CardHeader className="pb-3 border-b border-border/40 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <CardTitle className="text-base font-semibold">
+                    Perguntas da Pesquisa ({form.questions.length} de {MAX_SURVEY_QUESTIONS} • Notas de 1 a 10)
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Escolha de 1 a 10 perguntas enviadas uma por vez após o cliente tocar em Começar.
+                  </CardDescription>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Label htmlFor="seq-question-count" className="text-xs font-medium whitespace-nowrap">
+                    Quantidade:
+                  </Label>
+                  <Select
+                    value={String(form.questions.length)}
+                    onValueChange={handleQuestionCountChange}
+                  >
+                    <SelectTrigger id="seq-question-count" className="h-8 w-[125px] text-xs bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Array.from({ length: MAX_SURVEY_QUESTIONS }, (_, i) => i + 1).map((n) => (
+                        <SelectItem key={n} value={String(n)} className="text-xs">
+                          {n} {n === 1 ? "pergunta" : "perguntas"}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </CardHeader>
               <CardContent className="p-0 divide-y divide-border/50">
                 {form.questions.map((q, idx) => {
