@@ -26,7 +26,6 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   BarChart3,
   Cake,
@@ -51,9 +50,15 @@ const CATEGORY_TABS: Array<{
 }> = [
   {
     key: "nps",
-    title: "NPS (Satisfação)",
+    title: "NPS Cliente",
     subtitle: "Pesquisas pós-venda e evolução de notas",
     icon: BarChart3,
+  },
+  {
+    key: "nps_supplier",
+    title: "NPS Fornecedor",
+    subtitle: "Avaliação de pedidos de compra (0 a 10)",
+    icon: Factory,
   },
   {
     key: "winback",
@@ -82,7 +87,6 @@ const currencyFormatter = new Intl.NumberFormat("pt-BR", {
 
 export function DashboardView() {
   const fetchMetrics = useServerFn(getDashboardMetrics);
-  const [audienceTab, setAudienceTab] = useState<"customer" | "supplier">("customer");
   const [selectedCategory, setSelectedCategory] = useState<DashboardCategoryKey>("nps");
 
   const {
@@ -128,42 +132,21 @@ export function DashboardView() {
     );
   }
 
-  const effectiveCategory: DashboardCategoryKey =
-    audienceTab === "supplier" ? "nps_supplier" : selectedCategory;
+  const effectiveCategory: DashboardCategoryKey = selectedCategory;
   const activeMetrics = metrics.categories?.[effectiveCategory] ?? metrics;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-2xl font-bold tracking-tight">Painel Geral</h1>
-          <p className="text-sm text-muted-foreground">
-            {audienceTab === "customer"
-              ? "Acompanhe em tempo real os resultados de NPS Cliente, Dias sem Comprar, Aniversário e Outras Campanhas."
-              : "Acompanhe em tempo real o Índice NPS, respostas e distribuição de notas dos Fornecedores (escala 0 a 10)."}
-          </p>
-        </div>
-
-        <Tabs
-          value={audienceTab}
-          onValueChange={(v) => setAudienceTab(v as "customer" | "supplier")}
-        >
-          <TabsList className="h-9">
-            <TabsTrigger value="customer" className="text-xs gap-1.5">
-              <BarChart3 className="size-3.5" />
-              NPS Cliente
-            </TabsTrigger>
-            <TabsTrigger value="supplier" className="text-xs gap-1.5">
-              <Factory className="size-3.5" />
-              NPS Fornecedor
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+      <div className="flex flex-col gap-1">
+        <h1 className="text-2xl font-bold tracking-tight">Painel Geral</h1>
+        <p className="text-sm text-muted-foreground">
+          Acompanhe em tempo real os resultados de NPS Cliente, NPS Fornecedor, Dias sem Comprar,
+          Mensagens de Aniversário e Outras Campanhas.
+        </p>
       </div>
 
-      {/* Category Selector Cards (Customer mode only; Supplier mode focuses directly on NPS Fornecedor) */}
-      {audienceTab === "customer" && (
-        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
+      {/* Category Selector Cards (NPS Cliente e NPS Fornecedor lado a lado antes de Dias sem Comprar) */}
+      <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-5">
         {CATEGORY_TABS.map((tab) => {
           const Icon = tab.icon;
           const catData = metrics.categories?.[tab.key];
@@ -226,8 +209,7 @@ export function DashboardView() {
             </button>
           );
         })}
-        </div>
-      )}
+      </div>
 
       {/* Mensagens de Aniversário e Outras Campanhas: Totais do Mês Vigente, Geral de Envios, Contador de Acessos pelo Link e Gráfico de Barras por Mês do Ano Vigente */}
       {effectiveCategory === "birthday" || effectiveCategory === "campaigns" ? (
