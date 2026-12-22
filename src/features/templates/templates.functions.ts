@@ -340,30 +340,48 @@ const SurveySequenceConfigSchema = z.object({
 
 export const getSurveySequenceConfig = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .validator((input: unknown) =>
+    z
+      .object({
+        audience: z.enum(["customer", "supplier"]).default("customer"),
+      })
+      .optional()
+      .default({ audience: "customer" })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
     await assertRoles(context, ["admin", "operador"]);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { extractSurveySequenceConfig } = await import("@/features/surveys/sequence");
 
-    const { data, error } = await supabaseAdmin
+    const { data: row, error } = await supabaseAdmin
       .from("app_settings")
       .select("*")
       .eq("id", 1)
       .maybeSingle();
 
     if (error) throw new Error(error.message);
-    return extractSurveySequenceConfig((data ?? null) as Record<string, unknown> | null);
+    return extractSurveySequenceConfig(
+      (row ?? null) as Record<string, unknown> | null,
+      data.audience,
+    );
   });
 
 export const saveSurveySequenceConfig = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((input: unknown) => SurveySequenceConfigSchema.parse(input))
+  .validator((input: unknown) =>
+    SurveySequenceConfigSchema.extend({
+      audience: z.enum(["customer", "supplier"]).default("customer"),
+    }).parse(input),
+  )
   .handler(async ({ data, context }) => {
     await assertRoles(context, ["admin", "operador"]);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { normalizeSurveySequenceConfig } = await import("@/features/surveys/sequence");
 
     const normalized = normalizeSurveySequenceConfig(data);
+    const metaKey =
+      data.audience === "supplier" ? "supplier_survey_sequence_config" : "survey_sequence_config";
 
     const { data: existingSettings } = await supabaseAdmin
       .from("app_settings")
@@ -376,18 +394,20 @@ export const saveSurveySequenceConfig = createServerFn({ method: "POST" })
       : [];
 
     const updatedCustomSubgroups = [
-      ...existingRawCustom.filter((item) => item?.__meta !== "survey_sequence_config"),
+      ...existingRawCustom.filter((item) => item?.__meta !== metaKey),
       {
-        __meta: "survey_sequence_config",
+        __meta: metaKey,
         ...normalized,
       },
     ];
 
     const fullPayload: Record<string, unknown> = {
-      survey_sequence_config: normalized,
       custom_subgroups: updatedCustomSubgroups,
       updated_at: new Date().toISOString(),
     };
+    if (data.audience === "customer") {
+      fullPayload.survey_sequence_config = normalized;
+    }
 
     let { error } = await supabaseAdmin
       .from("app_settings")
@@ -410,13 +430,25 @@ export const saveSurveySequenceConfig = createServerFn({ method: "POST" })
 
 export const ensureSequenceGreetingTemplate = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .validator((input: unknown) =>
+    z
+      .object({
+        audience: z.enum(["customer", "supplier"]).default("customer"),
+      })
+      .optional()
+      .default({ audience: "customer" })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
     await assertRoles(context, ["admin", "operador"]);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const {
       DEFAULT_SEQUENCE_GREETING_ID,
       DEFAULT_SEQUENCE_GREETING_NAME,
       DEFAULT_SEQUENCE_GREETING_BODY,
+      DEFAULT_SUPPLIER_GREETING_ID,
+      DEFAULT_SUPPLIER_GREETING_NAME,
+      DEFAULT_SUPPLIER_GREETING_BODY,
       isSequenceTemplate,
     } = await import("@/features/surveys/sequence");
 
@@ -424,25 +456,50 @@ export const ensureSequenceGreetingTemplate = createServerFn({ method: "POST" })
       .from("message_templates")
       .select("*");
 
-    const existing = (existingList ?? []).find((t) => isSequenceTemplate(t.name));
+    const existing = (existingList ?? []).find(
+      (t) =>
+        isSequenceTemplate(t.name) &&
+        getTemplateAudience(t as { audience_type?: string | null; name?: string | null; type?: string | null }) ===
+          data.audience,
+    );
     if (existing) {
       return { ok: true, id: existing.id, created: false };
     }
 
-    const { data: created, error } = await supabaseAdmin
+    const isSupplier = data.audience === "supplier";
+    const insertPayload: Record<string, unknown> = {
+      id: isSupplier ? DEFAULT_SUPPLIER_GREETING_ID : DEFAULT_SEQUENCE_GREETING_ID,
+      name: isSupplier ? DEFAULT_SUPPLIER_GREETING_NAME : DEFAULT_SEQUENCE_GREETING_NAME,
+      body: isSupplier ? DEFAULT_SUPPLIER_GREETING_BODY : DEFAULT_SEQUENCE_GREETING_BODY,
+      type: isSupplier ? "fornecedor_inicial" : "pesquisa",
+      audience_type: data.audience,
+      is_default: isSupplier,
+    };
+
+    let res = await supabaseAdmin
       .from("message_templates")
-      .insert({
-        id: DEFAULT_SEQUENCE_GREETING_ID,
-        name: DEFAULT_SEQUENCE_GREETING_NAME,
-        body: DEFAULT_SEQUENCE_GREETING_BODY,
-        type: "pesquisa",
-        is_default: false,
-      })
+      .insert(insertPayload as never)
       .select("id")
       .single();
 
-    if (error) throw new Error(error.message);
-    return { ok: true, id: created.id, created: true };
+    if (
+      res.error &&
+      (res.error.code === "PGRST204" ||
+        res.error.code === "42703" ||
+        res.error.message?.includes("audience_type"))
+    ) {
+      delete insertPayload.audience_type;
+      res = await supabaseAdmin
+        .from("message_templates")
+        .insert(insertPayload as never)
+        .select("id")
+        .single();
+    }
+
+    if (res.error || !res.data) {
+      throw new Error(res.error?.message || "Erro ao criar modelo de saudação.");
+    }
+    return { ok: true, id: res.data.id, created: true };
   });
 
 const TestDispatchSchema = z.object({

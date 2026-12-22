@@ -54,10 +54,43 @@ export const SURVEY_QUESTIONS = [
 export const DEFAULT_SEQUENCE_GREETING_ID = "00000000-0000-0000-0000-000000000006";
 export const DEFAULT_SEQUENCE_GREETING_NAME =
   "[6 PERGUNTAS] Saudação da Pesquisa de Satisfação";
+export const DEFAULT_SUPPLIER_GREETING_ID = "00000000-0000-0000-0000-000000000007";
+export const DEFAULT_SUPPLIER_GREETING_NAME =
+  "[FORNECEDOR] [6 PERGUNTAS] Saudação NPS Fornecedor";
 export const SEQUENCE_START_BUTTON_LABEL = "Começar";
 export const SEQUENCE_START_BUTTON_PAYLOAD = "nps_comecar";
 export const DEFAULT_SEQUENCE_GREETING_BODY =
   "Olá, {{cliente}}! Obrigado por comprar com a Petruz. Queremos saber como foi sua experiência com o pedido da NF {{numero_nf}}.\n\nSão 6 perguntas rápidas. Responda cada uma com uma nota de 1 (muito insatisfeito) a 10 (muito satisfeito).\n\nToque no botão Começar para iniciar ou responda SAIR para não receber novas pesquisas.";
+export const DEFAULT_SUPPLIER_GREETING_BODY =
+  "Olá, {{nome_contato}}! Obrigado pela parceria com a Petruz no pedido de compra {{numero_pedido}}.\n\nSão perguntas rápidas. Responda cada uma com uma nota de 1 (muito insatisfeito) a 10 (muito satisfeito).\n\nToque no botão Começar para iniciar ou responda SAIR para não receber novas pesquisas.";
+
+export const SUPPLIER_DEFAULT_QUESTIONS = [
+  {
+    key: "atendimento_compras",
+    label: "Atendimento de compras",
+    text: "Como você avalia o atendimento e a comunicação da nossa equipe de compras?",
+  },
+  {
+    key: "clareza_pedido",
+    label: "Clareza do pedido",
+    text: "Como você avalia a clareza das especificações e informações do pedido de compra?",
+  },
+  {
+    key: "recebimento_descarga",
+    label: "Recebimento e descarga",
+    text: "Como você avalia a agilidade e organização no recebimento / descarga?",
+  },
+  {
+    key: "prazo_pagamento",
+    label: "Pagamento e faturamento",
+    text: "Como você avalia a pontualidade e clareza nos processos de pagamento?",
+  },
+  {
+    key: "parceria_comercial",
+    label: "Parceria comercial",
+    text: "De forma geral, o quanto você recomendaria a Petruz como parceira comercial?",
+  },
+] as const;
 
 const SCALE_HINT =
   "Responda de 1 (muito insatisfeito) a 10 (muito satisfeito), ou 0 se não se aplica.";
@@ -77,6 +110,14 @@ const THANKS_IMPROVE =
 
 export const DEFAULT_SURVEY_SEQUENCE_CONFIG: SurveySequenceConfig = {
   questions: SURVEY_QUESTIONS.map((q) => ({ key: q.key, label: q.label, text: q.text })),
+  scaleHint: SCALE_HINT,
+  commentRequest: COMMENT_REQUEST,
+  thanksPositive: THANKS_POSITIVE,
+  thanksImprove: THANKS_IMPROVE,
+};
+
+export const DEFAULT_SUPPLIER_SURVEY_SEQUENCE_CONFIG: SurveySequenceConfig = {
+  questions: SUPPLIER_DEFAULT_QUESTIONS.map((q) => ({ key: q.key, label: q.label, text: q.text })),
   scaleHint: SCALE_HINT,
   commentRequest: COMMENT_REQUEST,
   thanksPositive: THANKS_POSITIVE,
@@ -175,22 +216,34 @@ export function normalizeSurveySequenceConfig(raw: unknown): SurveySequenceConfi
  */
 export function extractSurveySequenceConfig(
   rawSettingsRow: Record<string, unknown> | null | undefined,
+  audience: "customer" | "supplier" = "customer",
 ): SurveySequenceConfig {
-  if (!rawSettingsRow) return DEFAULT_SURVEY_SEQUENCE_CONFIG;
+  const fallback =
+    audience === "supplier"
+      ? DEFAULT_SUPPLIER_SURVEY_SEQUENCE_CONFIG
+      : DEFAULT_SURVEY_SEQUENCE_CONFIG;
+  if (!rawSettingsRow) return fallback;
 
-  if (rawSettingsRow.survey_sequence_config && typeof rawSettingsRow.survey_sequence_config === "object") {
-    return normalizeSurveySequenceConfig(rawSettingsRow.survey_sequence_config);
+  if (audience === "customer") {
+    if (
+      rawSettingsRow.survey_sequence_config &&
+      typeof rawSettingsRow.survey_sequence_config === "object"
+    ) {
+      return normalizeSurveySequenceConfig(rawSettingsRow.survey_sequence_config);
+    }
   }
 
+  const metaKey =
+    audience === "supplier" ? "supplier_survey_sequence_config" : "survey_sequence_config";
   const rawCustom = Array.isArray(rawSettingsRow.custom_subgroups)
     ? (rawSettingsRow.custom_subgroups as Array<Record<string, unknown>>)
     : [];
-  const metaEntry = rawCustom.find((item) => item?.__meta === "survey_sequence_config");
+  const metaEntry = rawCustom.find((item) => item?.__meta === metaKey);
   if (metaEntry) {
     return normalizeSurveySequenceConfig(metaEntry);
   }
 
-  return DEFAULT_SURVEY_SEQUENCE_CONFIG;
+  return fallback;
 }
 
 /** Os modelos de saudação desta pesquisa são identificados pelo nome, como os de relacionamento. */

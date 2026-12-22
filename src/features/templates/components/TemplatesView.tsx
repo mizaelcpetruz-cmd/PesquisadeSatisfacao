@@ -152,9 +152,6 @@ export function TemplatesView() {
     (t) => getSimpleKindFromTemplate(t) === filterTab,
   );
 
-  const countNpsFornecedor = templates.filter(
-    (t) => getSimpleKindFromTemplate(t) === "nps_fornecedor",
-  ).length;
   const countAniversario = templates.filter((t) => getSimpleKindFromTemplate(t) === "aniversario").length;
   const countCampanha = templates.filter((t) => getSimpleKindFromTemplate(t) === "campanha").length;
 
@@ -190,17 +187,19 @@ export function TemplatesView() {
       <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as TemplatesTab)}>
         <TabsList className="inline-flex flex-wrap h-auto gap-1 w-fit">
           <TabsTrigger value="nps">NPS Cliente</TabsTrigger>
-          <TabsTrigger value="nps_fornecedor">NPS Fornecedor ({countNpsFornecedor})</TabsTrigger>
+          <TabsTrigger value="nps_fornecedor">NPS Fornecedor</TabsTrigger>
           <TabsTrigger value="aniversario">Aniversário ({countAniversario})</TabsTrigger>
           <TabsTrigger value="campanha">Outras Campanhas ({countCampanha})</TabsTrigger>
           <TabsTrigger value="sair">Descadastro</TabsTrigger>
         </TabsList>
       </Tabs>
 
-      {filterTab === "nps" ? (
+      {filterTab === "nps" || filterTab === "nps_fornecedor" ? (
         <SurveySequenceEditor
+          key={filterTab}
+          audience={filterTab === "nps_fornecedor" ? "supplier" : "customer"}
           templates={templates}
-          onOpenTestDispatch={() => handleOpenTest("nps")}
+          onOpenTestDispatch={() => handleOpenTest(filterTab)}
         />
       ) : isLoading ? (
         <div className="flex flex-col items-center justify-center min-h-[300px] gap-3">

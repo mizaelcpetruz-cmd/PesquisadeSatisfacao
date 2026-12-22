@@ -124,6 +124,11 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
     const currentEnv = settings?.current_environment || "test";
     const sequenceConfig = extractSurveySequenceConfig(
       (settings ?? null) as Record<string, unknown> | null,
+      "customer",
+    );
+    const supplierSequenceConfig = extractSurveySequenceConfig(
+      (settings ?? null) as Record<string, unknown> | null,
+      "supplier",
     );
 
     let all: RawSurveyRow[] = [];
@@ -294,14 +299,16 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
       category: DashboardCategoryKey,
       items: RawSurveyRow[],
     ): CategoryMetrics => {
+      const catSeqConfig =
+        category === "nps_supplier" ? supplierSequenceConfig : sequenceConfig;
       const total = items.length;
       const scores = items
         .filter((s) => s.score != null && typeof s.score === "number")
         .map((s) => s.score!);
-        const answered =
-          scores.length +
-          items.filter((s) => s.score == null && isSequenceFinished(s.answers, sequenceConfig)).length;
-      const questionAverages = sequenceConfig.questions.map((q) => {
+      const answered =
+        scores.length +
+        items.filter((s) => s.score == null && isSequenceFinished(s.answers, catSeqConfig)).length;
+      const questionAverages = catSeqConfig.questions.map((q) => {
         const values = items
           .map((s) => s.answers?.[q.key])
           .filter((n): n is number => typeof n === "number");
@@ -534,8 +541,7 @@ export const getDashboardMetrics = createServerFn({ method: "POST" })
 
         const hasInteraction =
           category === "nps" || category === "nps_supplier"
-            ? typeof s.score === "number" ||
-              (category === "nps" && isSequenceFinished(s.answers, sequenceConfig))
+            ? typeof s.score === "number" || isSequenceFinished(s.answers, catSeqConfig)
             : getSurveyTotalClicks(s) > 0 ||
               s.score != null ||
               Boolean(s.comment && s.comment.trim().length > 0);

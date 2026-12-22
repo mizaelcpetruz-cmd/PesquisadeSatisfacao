@@ -419,7 +419,6 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
           const targetAudience = target ? getSurveyAudience(target) : "customer";
           const isSequence = Boolean(
             target &&
-              targetAudience === "customer" &&
               (surveyStep > 0 ||
                 (target.status !== "answered" &&
                   isSequenceTemplate(target.message_templates?.name))),
@@ -436,6 +435,7 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
                       .maybeSingle()
                   ).data ?? null
                 ) as Record<string, unknown> | null,
+                targetAudience,
               )
             : null;
           const commentStep = sequenceConfig ? getCommentStep(sequenceConfig) : 0;

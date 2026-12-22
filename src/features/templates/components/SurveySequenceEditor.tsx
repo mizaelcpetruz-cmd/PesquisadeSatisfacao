@@ -28,10 +28,14 @@ import {
 import {
   DEFAULT_SEQUENCE_GREETING_BODY,
   DEFAULT_SEQUENCE_GREETING_NAME,
+  DEFAULT_SUPPLIER_GREETING_BODY,
+  DEFAULT_SUPPLIER_GREETING_NAME,
   DEFAULT_SURVEY_SEQUENCE_CONFIG,
+  DEFAULT_SUPPLIER_SURVEY_SEQUENCE_CONFIG,
   MAX_SURVEY_QUESTIONS,
   MIN_SURVEY_QUESTIONS,
   SURVEY_QUESTIONS,
+  SUPPLIER_DEFAULT_QUESTIONS,
   formatSequenceQuestionMessage,
   isSequenceTemplate,
   type SurveySequenceConfig,
@@ -48,23 +52,31 @@ import {
   PETRUZ_NPS_TEMPLATE_VARIABLES,
   validateZenviaNpsTemplate,
 } from "../zenvia-validation";
-import type { MessageTemplateItem } from "../types";
+import {
+  getTemplateAudience,
+  type MessageTemplateItem,
+  type NpsAudienceType,
+} from "../types";
 
 interface SurveySequenceEditorProps {
   templates: MessageTemplateItem[];
+  audience?: NpsAudienceType;
   onOpenTestDispatch?: () => void;
 }
 
 function renderGreetingSample(text: string): string {
   return text
     .replace(/\{\{\s*nome\s*\}\}/gi, "Maria")
+    .replace(/\{\{\s*nome_contato\s*\}\}/gi, "Carlos (Fornecedor)")
     .replace(/\{\{\s*cliente\s*\}\}/gi, "Supermercado Exemplo")
-    .replace(/\{\{\s*numero_nf\s*\}\}/gi, "12345")
+    .replace(/\{\{\s*fornecedor\s*\}\}/gi, "Fornecedor Exemplo Ltda")
+    .replace(/\{\{\s*(?:numero_nf|numero_pedido)\s*\}\}/gi, "12345")
     .replace(/\{\{\s*data\s*\}\}/gi, "04/12/2026");
 }
 
 export function SurveySequenceEditor({
   templates,
+  audience = "customer",
   onOpenTestDispatch,
 }: SurveySequenceEditorProps) {
   const qc = useQueryClient();
@@ -75,17 +87,35 @@ export function SurveySequenceEditor({
   const listZenviaFn = useServerFn(listZenviaTemplates);
   const getButtonValidationFn = useServerFn(getNpsButtonValidationStatus);
 
-  const greetingTemplate = templates.find((t) => isSequenceTemplate(t.name)) ?? null;
+  const isSupplier = audience === "supplier";
+  const defaultConfig = isSupplier
+    ? DEFAULT_SUPPLIER_SURVEY_SEQUENCE_CONFIG
+    : DEFAULT_SURVEY_SEQUENCE_CONFIG;
+  const defaultGreetingBody = isSupplier
+    ? DEFAULT_SUPPLIER_GREETING_BODY
+    : DEFAULT_SEQUENCE_GREETING_BODY;
+  const defaultGreetingName = isSupplier
+    ? DEFAULT_SUPPLIER_GREETING_NAME
+    : DEFAULT_SEQUENCE_GREETING_NAME;
 
-  const [form, setForm] = useState<SurveySequenceConfig>(DEFAULT_SURVEY_SEQUENCE_CONFIG);
-  const [greetingBody, setGreetingBody] = useState<string>(DEFAULT_SEQUENCE_GREETING_BODY);
+  const greetingTemplate =
+    templates.find(
+      (t) => getTemplateAudience(t) === audience && isSequenceTemplate(t.name),
+    ) ??
+    (isSupplier
+      ? templates.find((t) => getTemplateAudience(t) === "supplier")
+      : null) ??
+    null;
+
+  const [form, setForm] = useState<SurveySequenceConfig>(defaultConfig);
+  const [greetingBody, setGreetingBody] = useState<string>(defaultGreetingBody);
   const [greetingZenviaId, setGreetingZenviaId] = useState<string>("");
   const [subTab, setSubTab] = useState<"saudacao" | "perguntas" | "encerramento">("saudacao");
   const [previewIndex, setPreviewIndex] = useState<number>(0);
 
   const { data: loadedConfig, isLoading } = useQuery({
-    queryKey: ["survey-sequence-config"],
-    queryFn: () => getConfigFn(),
+    queryKey: ["survey-sequence-config", audience],
+    queryFn: () => getConfigFn({ data: { audience } }),
   });
 
   const { data: zenviaTemplates = [], isLoading: isLoadingZenvia } = useQuery({
@@ -143,20 +173,20 @@ export function SurveySequenceEditor({
       setGreetingBody(greetingTemplate.body);
       setGreetingZenviaId(greetingTemplate.zenvia_template_id || "");
     } else {
-      setGreetingBody(DEFAULT_SEQUENCE_GREETING_BODY);
+      setGreetingBody(defaultGreetingBody);
       setGreetingZenviaId("");
     }
-  }, [greetingTemplate]);
+  }, [greetingTemplate, defaultGreetingBody]);
 
   const saveAllMutation = useMutation({
     mutationFn: async () => {
-      // 1. Salva as 6 perguntas e mensagens de encerramento
-      const res = await saveConfigFn({ data: form });
+      // 1. Salva as perguntas e mensagens de encerramento
+      const res = await saveConfigFn({ data: { ...form, audience } });
 
       // 2. Garante e atualiza a saudação inicial diretamente (sem precisar abrir modal separado)
       let greetingId = greetingTemplate?.id;
       if (!greetingId) {
-        const ensured = await ensureGreetingFn();
+        const ensured = await ensureGreetingFn({ data: { audience } });
         greetingId = ensured.id;
       }
 
@@ -164,10 +194,11 @@ export function SurveySequenceEditor({
         await updateTplFn({
           data: {
             id: greetingId,
-            name: greetingTemplate?.name || DEFAULT_SEQUENCE_GREETING_NAME,
-            body: greetingBody.trim() || DEFAULT_SEQUENCE_GREETING_BODY,
-            type: "inicial",
-            isDefault: greetingTemplate?.is_default ?? false,
+            name: greetingTemplate?.name || defaultGreetingName,
+            body: greetingBody.trim() || defaultGreetingBody,
+            type: isSupplier ? "fornecedor_inicial" : "inicial",
+            audienceType: audience,
+            isDefault: greetingTemplate?.is_default ?? isSupplier,
             active: true,
             zenviaTemplateId: greetingZenviaId.trim() || null,
           },
@@ -178,13 +209,17 @@ export function SurveySequenceEditor({
     },
     onSuccess: (res) => {
       setForm(res.config);
-      toast.success("Pesquisa de 6 perguntas salva com sucesso!");
-      qc.invalidateQueries({ queryKey: ["survey-sequence-config"] });
+      toast.success(
+        isSupplier
+          ? "Pesquisa NPS Fornecedor salva com sucesso!"
+          : "Pesquisa NPS Cliente salva com sucesso!",
+      );
+      qc.invalidateQueries({ queryKey: ["survey-sequence-config", audience] });
       qc.invalidateQueries({ queryKey: ["templates-list"] });
       qc.invalidateQueries({ queryKey: ["dashboard-metrics"] });
     },
     onError: (err: unknown) => {
-      const msg = err instanceof Error ? err.message : "Erro ao salvar pesquisa de 6 perguntas.";
+      const msg = err instanceof Error ? err.message : "Erro ao salvar pesquisa.";
       toast.error(msg);
     },
   });
@@ -209,7 +244,9 @@ export function SurveySequenceEditor({
       }
       const nextQuestions = [...current];
       for (let i = current.length; i < nextCount; i += 1) {
-        const defaultDef = SURVEY_QUESTIONS[i];
+        const defaultDef = isSupplier
+          ? SUPPLIER_DEFAULT_QUESTIONS[i]
+          : SURVEY_QUESTIONS[i];
         nextQuestions.push({
           key: defaultDef?.key ?? `pergunta_${i + 1}`,
           label: "",
@@ -234,11 +271,11 @@ export function SurveySequenceEditor({
   const handleRestoreDefaults = () => {
     if (
       confirm(
-        "Restaurar os textos padrão da saudação, das 6 perguntas e do encerramento? (Clique em Salvar para aplicar.)",
+        "Restaurar os textos padrão da saudação, das perguntas e do encerramento? (Clique em Salvar para aplicar.)",
       )
     ) {
-      setForm(DEFAULT_SURVEY_SEQUENCE_CONFIG);
-      setGreetingBody(DEFAULT_SEQUENCE_GREETING_BODY);
+      setForm(defaultConfig);
+      setGreetingBody(defaultGreetingBody);
       toast.info("Textos padrão restaurados. Clique em Salvar tudo para gravar.");
     }
   };
@@ -592,7 +629,10 @@ export function SurveySequenceEditor({
                   />
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[11px] text-muted-foreground mr-1">Inserir dado:</span>
-                    {["{{cliente}}", "{{numero_nf}}", "{{data}}"].map((v) => (
+                    {(isSupplier
+                      ? ["{{nome_contato}}", "{{fornecedor}}", "{{numero_pedido}}", "{{data}}"]
+                      : ["{{cliente}}", "{{numero_nf}}", "{{data}}"]
+                    ).map((v) => (
                       <button
                         key={v}
                         type="button"
