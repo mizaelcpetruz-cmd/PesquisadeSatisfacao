@@ -57,6 +57,42 @@ function mapToDatabaseType(
   return "resposta_ruim";
 }
 
+const OPTIONAL_TEMPLATE_COLUMNS = [
+  "audience_type",
+  "min_score",
+  "max_score",
+  "zenvia_template_id",
+] as const;
+
+async function runWithMissingColumnFallback<T>(
+  initialPayload: Record<string, unknown>,
+  execute: (
+    payload: Record<string, unknown>,
+  ) => Promise<{ data?: T | null; error: { code?: string; message?: string } | null }>,
+): Promise<{ data?: T | null; error: { code?: string; message?: string } | null }> {
+  const payload = { ...initialPayload };
+  for (let attempt = 0; attempt <= OPTIONAL_TEMPLATE_COLUMNS.length; attempt += 1) {
+    const res = await execute(payload);
+    if (!res.error) return res;
+
+    const isMissingColumn =
+      res.error.code === "PGRST204" ||
+      res.error.code === "42703" ||
+      Boolean(res.error.message?.includes("schema cache")) ||
+      Boolean(res.error.message?.includes("does not exist"));
+
+    if (!isMissingColumn) return res;
+
+    const missingCol = OPTIONAL_TEMPLATE_COLUMNS.find(
+      (col) => col in payload && res.error?.message?.includes(col),
+    );
+    if (!missingCol) return res;
+
+    delete payload[missingCol];
+  }
+  return execute(payload);
+}
+
 export const createMessageTemplate = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => TemplateSchema.parse(input))
@@ -92,25 +128,15 @@ export const createMessageTemplate = createServerFn({ method: "POST" })
       zenvia_template_id: isInitialOutbound ? data.zenviaTemplateId || null : null,
     };
 
-    let insertRes = await supabaseAdmin
-      .from("message_templates")
-      .insert(insertPayload as never)
-      .select("id")
-      .single();
-
-    if (
-      insertRes.error &&
-      (insertRes.error.code === "PGRST204" ||
-        insertRes.error.code === "42703" ||
-        insertRes.error.message?.includes("audience_type"))
-    ) {
-      delete insertPayload.audience_type;
-      insertRes = await supabaseAdmin
-        .from("message_templates")
-        .insert(insertPayload as never)
-        .select("id")
-        .single();
-    }
+    const insertRes = await runWithMissingColumnFallback<{ id: string }>(
+      insertPayload,
+      async (payload) =>
+        supabaseAdmin
+          .from("message_templates")
+          .insert(payload as never)
+          .select("id")
+          .single(),
+    );
 
     if (insertRes.error || !insertRes.data) {
       throw new Error(insertRes.error?.message || "Erro ao criar modelo.");
@@ -158,24 +184,12 @@ export const updateMessageTemplate = createServerFn({ method: "POST" })
       zenvia_template_id: isInitialOutbound ? data.zenviaTemplateId || null : null,
     };
 
-    let { error } = await supabaseAdmin
-      .from("message_templates")
-      .update(updatePayload as never)
-      .eq("id", data.id);
-
-    if (
-      error &&
-      (error.code === "PGRST204" ||
-        error.code === "42703" ||
-        error.message?.includes("audience_type"))
-    ) {
-      delete updatePayload.audience_type;
-      const retry = await supabaseAdmin
+    const { error } = await runWithMissingColumnFallback(updatePayload, async (payload) =>
+      supabaseAdmin
         .from("message_templates")
-        .update(updatePayload as never)
-        .eq("id", data.id);
-      error = retry.error;
-    }
+        .update(payload as never)
+        .eq("id", data.id),
+    );
 
     if (error) throw new Error(error.message);
     return { ok: true };
@@ -469,25 +483,15 @@ export const ensureSequenceGreetingTemplate = createServerFn({ method: "POST" })
       is_default: isSupplier,
     };
 
-    let res = await supabaseAdmin
-      .from("message_templates")
-      .insert(insertPayload as never)
-      .select("id")
-      .single();
-
-    if (
-      res.error &&
-      (res.error.code === "PGRST204" ||
-        res.error.code === "42703" ||
-        res.error.message?.includes("audience_type"))
-    ) {
-      delete insertPayload.audience_type;
-      res = await supabaseAdmin
-        .from("message_templates")
-        .insert(insertPayload as never)
-        .select("id")
-        .single();
-    }
+    const res = await runWithMissingColumnFallback<{ id: string }>(
+      insertPayload,
+      async (payload) =>
+        supabaseAdmin
+          .from("message_templates")
+          .insert(payload as never)
+          .select("id")
+          .single(),
+    );
 
     if (res.error || !res.data) {
       throw new Error(res.error?.message || "Erro ao criar modelo de saudação.");
