@@ -575,10 +575,11 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
 
             // Só avança se nenhuma outra mensagem do cliente tiver avançado a pesquisa antes
             const stayedSameStep = move.step === surveyStep;
+            const answersChanged = JSON.stringify(move.answers) !== JSON.stringify(answers);
             let advanced: Array<{ id: string }> | null = null;
             let advanceErr: { message: string } | null = null;
 
-            if (stayedSameStep) {
+            if (stayedSameStep && !answersChanged) {
               // Ex.: cliente clicou no botão "Sim" do pedido de comentário; aguarda o texto sem sobrescrever nada
               advanced = [{ id: target.id }];
             } else {

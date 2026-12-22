@@ -1428,4 +1428,30 @@ describe("Pesquisa de satisfação em sequência (6 perguntas)", () => {
     assert.equal(mockSupabase.tables.surveys[0].status, "answered");
     assert.equal(mockSupabase.tables.surveys[0].score, 4);
   });
+
+  test("números fora do range tentam mais 3x e encerram atendimento na 4ª tentativa inválida", async () => {
+    const survey = startSurvey();
+    assert.match((await reply("OK"))!, /Pergunta 1 de 6/);
+
+    assert.match((await reply("15"))!, /1 a 10.*Tentativa 1 de 3[^]*Pergunta 1 de 6/);
+    assert.equal(survey().survey_step, 1);
+    assert.equal(survey().answers._invalid, 1);
+
+    assert.match((await reply("99"))!, /1 a 10.*Tentativa 2 de 3[^]*Pergunta 1 de 6/);
+    assert.equal(survey().survey_step, 1);
+    assert.equal(survey().answers._invalid, 2);
+
+    assert.match((await reply("qualquer coisa"))!, /Tentativa 3 de 3[^]*Pergunta 1 de 6/);
+    assert.equal(survey().survey_step, 1);
+    assert.equal(survey().answers._invalid, 3);
+
+    const closing = await reply("12");
+    assert.match(closing!, /encerrando este atendimento/i);
+    assert.equal(survey().survey_step, 8);
+    assert.equal(survey().status, "answered");
+    assert.equal(survey().answers._invalid, undefined);
+
+    // Após encerramento, novas mensagens não reabrem a sequência
+    assert.equal(await reply("10"), null);
+  });
 });

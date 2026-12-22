@@ -142,8 +142,8 @@ export function getDoneStep(
   return config.questions.length + 2;
 }
 const LOW_SCORE_MAX = 6;
-/** Evita conversa infinita com a resposta automática do WhatsApp do cliente. */
-const MAX_INVALID_REPLIES = 2;
+/** Evita conversa infinita: tenta até 3 vezes após resposta fora do esperado antes de encerrar. */
+const MAX_INVALID_REPLIES = 3;
 
 /** Nota de 1 a 10, ou null quando o cliente respondeu 0 (não se aplica). */
 export type SurveyAnswers = Record<string, number | null>;
@@ -327,11 +327,25 @@ export function nextSurveyMove(
     const score = parseSequenceScore(text);
     if (score === null) {
       const invalid = (answers._invalid ?? 0) + 1;
-      if (invalid > MAX_INVALID_REPLIES) return null;
+      if (invalid > MAX_INVALID_REPLIES) {
+        const cleanedAnswers = { ...answers };
+        delete cleanedAnswers._invalid;
+        return {
+          step: doneStep,
+          answers: cleanedAnswers,
+          reply:
+            "Não conseguimos identificar uma resposta válida após 3 tentativas. Estamos encerrando este atendimento. Caso precise de ajuda, entre em contato pelos nossos canais oficiais. Obrigado!",
+          finished: true,
+        };
+      }
+      const hasDigit = /\d/.test(text);
+      const hint = hasDigit
+        ? `Não entendi sua resposta (informe um número de 1 a 10, ou 0 se não se aplica). Tentativa ${invalid} de ${MAX_INVALID_REPLIES}.`
+        : `Não entendi sua resposta. Tentativa ${invalid} de ${MAX_INVALID_REPLIES}.`;
       return {
         step,
         answers: { ...answers, _invalid: invalid },
-        reply: `Não entendi sua resposta.\n\n${formatSequenceQuestionMessage(step, config)}`,
+        reply: `${hint}\n\n${formatSequenceQuestionMessage(step, config)}`,
       };
     }
 
