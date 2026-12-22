@@ -607,8 +607,21 @@ function AuthedLayout() {
         </header>
 
         {/* Page Content: Adaptive fluid container for all monitor sizes */}
-        <main className="flex-1 w-full max-w-[1700px] mx-auto p-3.5 sm:p-5 md:p-8 min-w-0">
-          <Outlet />
+        <main className="relative flex-1 w-full max-w-[1700px] mx-auto p-3.5 sm:p-5 md:p-8 min-w-0 overflow-x-clip">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none select-none fixed inset-0 md:left-64 flex items-center justify-center overflow-hidden z-0"
+          >
+            <img
+              src="/petruz-simbolo-roxo.png"
+              alt=""
+              className="w-[340px] h-[340px] sm:w-[440px] sm:h-[440px] object-contain opacity-[0.045] dark:opacity-[0.055]"
+              draggable={false}
+            />
+          </div>
+          <div className="relative z-[1]">
+            <Outlet />
+          </div>
         </main>
       </div>
 

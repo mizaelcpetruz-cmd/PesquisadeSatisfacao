@@ -38,8 +38,19 @@ export function LoginForm() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background px-4 py-8">
-      <Card className="w-full max-w-md overflow-hidden shadow-xl border-border/70 bg-card p-0">
+    <div className="relative min-h-screen flex items-center justify-center bg-background px-4 py-8 overflow-hidden">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute inset-0 flex items-center justify-center overflow-hidden"
+      >
+        <img
+          src="/petruz-simbolo-roxo.png"
+          alt=""
+          className="w-[460px] h-[460px] object-contain opacity-[0.05] dark:opacity-[0.06]"
+          draggable={false}
+        />
+      </div>
+      <Card className="relative z-[1] w-full max-w-md overflow-hidden shadow-xl border-border/70 bg-card p-0">
         <CardHeader className="space-y-3 text-center flex flex-col items-center p-6 bg-gradient-to-r from-[#512449] via-[#70275D] to-[#B51C78] text-white border-b border-white/15">
           <div className="p-3 rounded-2xl bg-white/15 ring-1 ring-white/30 shadow-inner">
             <SatisfactionIcon className="size-12 shadow-sm" />
