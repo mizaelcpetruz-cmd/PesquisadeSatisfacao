@@ -52,9 +52,7 @@ export function LoginForm() {
       </div>
       <Card className="relative z-[1] w-full max-w-md overflow-hidden shadow-xl border-border/70 bg-card p-0">
         <CardHeader className="space-y-3 text-center flex flex-col items-center p-6 bg-gradient-to-r from-[#512449] via-[#70275D] to-[#B51C78] text-white border-b border-white/15">
-          <div className="p-3 rounded-2xl bg-white/15 ring-1 ring-white/30 shadow-inner">
-            <SatisfactionIcon className="size-12 shadow-sm" />
-          </div>
+          <SatisfactionIcon className="size-14 drop-shadow-sm" />
           <div className="space-y-1">
             <CardTitle className="text-2xl font-bold tracking-tight text-white">
               Petruz Conecta
