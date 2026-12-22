@@ -407,7 +407,7 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
           const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
           const { data: surveys } = await supabaseAdmin
             .from("surveys")
-            .select("*, message_templates(name)")
+            .select("*, message_templates(name, type)")
             .in("phone", phoneCandidates)
             .gte("sent_at", since)
             .in("status", ["sent", "sent_email", "answered"])

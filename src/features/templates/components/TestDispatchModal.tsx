@@ -155,9 +155,10 @@ export function TestDispatchModal({
     checkedCount: number;
   } | null>(null);
 
+  const sequenceAudience = kind === "nps_fornecedor" ? "supplier" : "customer";
   const { data: sequenceConfig = DEFAULT_SURVEY_SEQUENCE_CONFIG } = useQuery({
-    queryKey: ["survey-sequence-config"],
-    queryFn: () => getSequenceFn(),
+    queryKey: ["survey-sequence-config", sequenceAudience],
+    queryFn: () => getSequenceFn({ data: { audience: sequenceAudience } }),
     enabled: open,
   });
 
@@ -180,6 +181,15 @@ export function TestDispatchModal({
     setNpsMode("full_flow");
     setQuestionNumber(1);
     setLastResult(null);
+    setCompanyName((prev) => {
+      if (initialKind === "nps_fornecedor" && prev === "Supermercado Exemplo") {
+        return "Fornecedor Exemplo Ltda";
+      }
+      if (initialKind !== "nps_fornecedor" && prev === "Fornecedor Exemplo Ltda") {
+        return "Supermercado Exemplo";
+      }
+      return prev;
+    });
 
     if (initialTemplateId) {
       setTemplateId(initialTemplateId);
@@ -188,7 +198,7 @@ export function TestDispatchModal({
         (t) => isTemplateActive(t) && getSimpleKindFromTemplate(t) === initialKind,
       );
       const preferred =
-        initialKind === "nps"
+        initialKind === "nps" || initialKind === "nps_fornecedor"
           ? candidates.find((t) => isSequenceTemplate(t.name)) || candidates[0]
           : candidates.find((t) => t.is_default) || candidates[0];
       setTemplateId(preferred?.id || "");
@@ -199,10 +209,22 @@ export function TestDispatchModal({
     setKind(nextKind);
     setLastResult(null);
     setNpsMode("full_flow");
+    setCompanyName((prev) => {
+      if (nextKind === "nps_fornecedor" && prev === "Supermercado Exemplo") {
+        return "Fornecedor Exemplo Ltda";
+      }
+      if (nextKind !== "nps_fornecedor" && prev === "Fornecedor Exemplo Ltda") {
+        return "Supermercado Exemplo";
+      }
+      return prev;
+    });
     const candidates = templates.filter(
       (t) => isTemplateActive(t) && getSimpleKindFromTemplate(t) === nextKind,
     );
     const preferred =
+      nextKind === "nps" || nextKind === "nps_fornecedor"
+        ? candidates.find((t) => isSequenceTemplate(t.name)) || candidates[0]
+        : candidates.find((t) => t.is_default) || candidates[0];
       nextKind === "nps"
         ? candidates.find((t) => isSequenceTemplate(t.name)) || candidates[0]
         : candidates.find((t) => t.is_default) || candidates[0];
@@ -453,7 +475,7 @@ export function TestDispatchModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-border/60 bg-muted/20 p-3">
                 <div className="space-y-1">
                   <Label htmlFor="test-company" className="text-[11px] text-muted-foreground">
-                    {"{{cliente}}"} (teste)
+                    {kind === "nps_fornecedor" ? "{{fornecedor}} (teste)" : "{{cliente}} (teste)"}
                   </Label>
                   <Input
                     id="test-company"
@@ -465,10 +487,12 @@ export function TestDispatchModal({
                     className="h-8 text-xs bg-background"
                   />
                 </div>
-                {kind === "nps" && (
+                {(kind === "nps" || kind === "nps_fornecedor") && (
                   <div className="space-y-1">
                     <Label htmlFor="test-docnum" className="text-[11px] text-muted-foreground">
-                      {"{{numero_nf}}"} (teste)
+                      {kind === "nps_fornecedor"
+                        ? "{{numero_pedido}} (teste)"
+                        : "{{numero_nf}} (teste)"}
                     </Label>
                     <Input
                       id="test-docnum"

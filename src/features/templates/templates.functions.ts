@@ -556,22 +556,26 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
     } = await import("@/features/surveys/sequence");
 
     const contactName = data.contactName?.trim() || "Maria";
-    const companyName = data.companyName?.trim() || "Supermercado Exemplo";
+    const companyName =
+      data.companyName?.trim() ||
+      (data.kind === "nps_fornecedor" ? "Fornecedor Exemplo Ltda" : "Supermercado Exemplo");
     const parsedDocNum = Number((data.docNum || "12345").replace(/\D/g, "")) || 12345;
     const todayIso = getBrazilDateString();
     const formattedDate = formatLocalizedDate(todayIso);
     const baseUrl = getSafeBaseUrl(getRequest());
 
-    // Caso 1: Testar uma pergunta específica das 6 perguntas do NPS
-    if (data.kind === "nps" && data.npsMode === "question") {
+    // Caso 1: Testar uma pergunta específica das perguntas do NPS (Cliente ou Fornecedor)
+    if ((data.kind === "nps" || data.kind === "nps_fornecedor") && data.npsMode === "question") {
       const { data: settingsRow } = await supabaseAdmin
         .from("app_settings")
         .select("*")
         .eq("id", 1)
         .maybeSingle();
 
+      const testAudience = data.kind === "nps_fornecedor" ? "supplier" : "customer";
       const config = extractSurveySequenceConfig(
         (settingsRow ?? null) as Record<string, unknown> | null,
+        testAudience,
       );
       const qNum = data.questionNumber ?? 1;
       const questionText = formatSequenceQuestionMessage(qNum, config);
@@ -749,7 +753,7 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
     const baseInsertPayload: Record<string, unknown> = {
       sap_doc_entry: null,
       sap_doc_num: data.kind === "nps" || isSupplierTest ? parsedDocNum : null,
-      card_code: "TESTE",
+      card_code: isSupplierTest ? "TESTE_FORNECEDOR" : "TESTE",
       card_name: companyName,
       contact_name: contactName,
       phone: recipientPhone,
@@ -780,12 +784,12 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
     ) {
       const fallbackPayload: Record<string, unknown> = {
         sap_doc_entry: -Math.floor(Date.now() / 1000),
-        sap_doc_num: data.kind === "nps" ? parsedDocNum : null,
-        card_code: "TESTE",
+        sap_doc_num: data.kind === "nps" || isSupplierTest ? parsedDocNum : null,
+        card_code: isSupplierTest ? "TESTE_FORNECEDOR" : "TESTE",
         card_name: companyName,
         contact_name: contactName,
         phone: recipientPhone,
-        invoice_date: data.kind === "nps" ? todayIso : null,
+        invoice_date: data.kind === "nps" || isSupplierTest ? todayIso : null,
         template_id: selectedTemplate.id,
         rendered_message: initialRendered,
         created_by: userId,

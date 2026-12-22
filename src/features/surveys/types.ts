@@ -39,7 +39,7 @@ export function isSurveyAnswered(s: SurveyRecord): boolean {
 }
 
 export function isTestSurvey(s: Pick<SurveyRecord, "environment" | "card_code">): boolean {
-  return s.environment === "test" || (s.card_code ?? "").toUpperCase() === "TESTE";
+  return s.environment === "test" || (s.card_code ?? "").toUpperCase().startsWith("TESTE");
 }
 
 export type SurveyDispatchCategory =
@@ -52,9 +52,13 @@ export type SurveyDispatchCategory =
 export function getSurveyAudience(s: {
   audience_type?: string | null;
   dispatch_category?: string | null;
+  card_code?: string | null;
   message_templates?: { name?: string | null; type?: string | null; audience_type?: string | null } | null;
 }): "customer" | "supplier" {
   if (s.audience_type === "supplier" || s.dispatch_category === "nps_supplier") {
+    return "supplier";
+  }
+  if ((s.card_code ?? "").toUpperCase().includes("FORNECEDOR")) {
     return "supplier";
   }
   if (s.message_templates?.audience_type === "supplier") return "supplier";
@@ -63,8 +67,8 @@ export function getSurveyAudience(s: {
   if (
     tplType.includes("fornecedor") ||
     tplType.includes("supplier") ||
-    tplName.includes("[fornecedor]") ||
-    tplName.includes("[nps fornecedor]")
+    tplName.includes("fornecedor") ||
+    tplName.includes("supplier")
   ) {
     return "supplier";
   }
