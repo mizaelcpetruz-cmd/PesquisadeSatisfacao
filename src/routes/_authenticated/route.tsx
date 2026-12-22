@@ -12,6 +12,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { ProfilePasswordDialog } from "@/features/auth";
 import { Button } from "@/components/ui/button";
 import { SatisfactionIcon } from "@/components/SatisfactionIcon";
+import { ContextualHelp } from "@/components/ContextualHelp";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -161,7 +162,7 @@ function AuthedLayout() {
     staleTime: 5 * 60_000,
   });
 
-  const [theme, setTheme] = useState<"light" | "dark">("dark");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const [isCollapsed, setIsCollapsed] = useState(() => {
     if (typeof window !== "undefined") {
       return localStorage.getItem("sidebar-collapsed") === "true";
@@ -178,7 +179,7 @@ function AuthedLayout() {
 
   useEffect(() => {
     const savedTheme = localStorage.getItem("theme") as "light" | "dark" | null;
-    const initialTheme = savedTheme || "dark";
+    const initialTheme = savedTheme || "light";
     setTheme(initialTheme);
     if (initialTheme === "dark") {
       document.documentElement.classList.add("dark");
@@ -260,13 +261,19 @@ function AuthedLayout() {
                   key={item.label}
                   to={item.to}
                   search={item.search}
-                  className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group overflow-hidden ${
+                  className={`relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group overflow-hidden ${
                     isActive
-                      ? "bg-sidebar-primary text-sidebar-primary-foreground font-semibold shadow-sm"
-                      : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                      ? "bg-sidebar-primary text-sidebar-primary-foreground font-semibold shadow-sm ring-1 ring-white/20"
+                      : "text-sidebar-foreground/85 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                   }`}
                   title={isCollapsed ? item.label : undefined}
                 >
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-1 top-2 bottom-2 w-1 rounded-full bg-[#E8B52B]"
+                    />
+                  )}
                   <Icon className="size-5 shrink-0 transition-transform duration-200 group-hover:scale-105" />
                   <span
                     className={`whitespace-nowrap overflow-hidden transition-all duration-300 ease-in-out ${
@@ -302,13 +309,19 @@ function AuthedLayout() {
                   key={item.label}
                   to={item.to}
                   search={item.search}
-                  className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group overflow-hidden ${
+                  className={`relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group overflow-hidden ${
                     isActive
-                      ? "bg-sidebar-primary text-sidebar-primary-foreground font-semibold shadow-sm"
-                      : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                      ? "bg-sidebar-primary text-sidebar-primary-foreground font-semibold shadow-sm ring-1 ring-white/20"
+                      : "text-sidebar-foreground/85 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                   }`}
                   title={isCollapsed ? item.label : undefined}
                 >
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-1 top-2 bottom-2 w-1 rounded-full bg-[#E8B52B]"
+                    />
+                  )}
                   <Icon className="size-5 shrink-0 transition-transform duration-200 group-hover:scale-105" />
                   <span
                     className={`whitespace-nowrap overflow-hidden transition-all duration-300 ease-in-out ${
@@ -344,13 +357,19 @@ function AuthedLayout() {
                   <Link
                     key={item.to}
                     to={item.to}
-                    className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group overflow-hidden ${
+                    className={`relative flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group overflow-hidden ${
                       isActive
-                        ? "bg-sidebar-primary text-sidebar-primary-foreground font-semibold shadow-sm"
-                        : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                        ? "bg-sidebar-primary text-sidebar-primary-foreground font-semibold shadow-sm ring-1 ring-white/20"
+                        : "text-sidebar-foreground/85 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                     }`}
                     title={isCollapsed ? item.label : undefined}
                   >
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-1 top-2 bottom-2 w-1 rounded-full bg-[#E8B52B]"
+                      />
+                    )}
                     <Icon className="size-5 shrink-0 transition-transform duration-200 group-hover:scale-105" />
                     <span
                       className={`whitespace-nowrap overflow-hidden transition-all duration-300 ease-in-out ${
@@ -498,13 +517,13 @@ function AuthedLayout() {
       {/* Main Content Area with Top Header */}
       <div className="flex-1 flex flex-col min-w-0 bg-background">
         {/* Top Header Bar */}
-        <header className="h-16 border-b border-border bg-card/40 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between sticky top-0 z-10">
+        <header className="h-16 border-b border-white/15 bg-gradient-to-r from-[#512449] via-[#70275D] to-[#B51C78] text-white px-4 sm:px-6 lg:px-8 flex items-center justify-between sticky top-0 z-10 shadow-sm">
           {/* Mobile Hamburger Menu Button & Logo */}
           <div className="flex items-center gap-3">
             <Button
               variant="ghost"
               size="icon"
-              className="md:hidden size-9 text-muted-foreground hover:text-foreground"
+              className="md:hidden size-9 text-white/90 hover:text-white hover:bg-white/15 focus-visible:ring-white/80"
               onClick={() => setMobileMenuOpen(true)}
               title="Abrir menu de navegação"
             >
@@ -512,24 +531,25 @@ function AuthedLayout() {
             </Button>
             <div className="flex items-center gap-2 md:hidden">
               <SatisfactionIcon className="size-7" />
-              <span className="font-bold text-sm tracking-tight">Petruz</span>
+              <span className="font-bold text-sm tracking-tight text-white">Petruz</span>
             </div>
           </div>
 
           {/* Right Header Actions: Theme Switch & User Avatar Circle */}
           <div className="flex items-center gap-3">
+            <ContextualHelp />
             {/* Theme Toggle Button */}
             <Button
               variant="ghost"
               size="icon"
               onClick={toggleTheme}
-              className="size-9 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/80"
+              className="size-9 rounded-full text-white/90 hover:text-white hover:bg-white/15 focus-visible:ring-white/80"
               title={`Alternar para tema ${theme === "dark" ? "claro" : "escuro"}`}
             >
               {theme === "dark" ? (
-                <Sun className="size-4.5 text-amber-400" />
+                <Sun className="size-4.5 text-[#E8B52B]" />
               ) : (
-                <Moon className="size-4.5 text-purple-700" />
+                <Moon className="size-4.5 text-white" />
               )}
             </Button>
 
@@ -538,11 +558,11 @@ function AuthedLayout() {
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="rounded-full ring-2 ring-primary/30 hover:ring-primary transition-all focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
+                  className="rounded-full ring-2 ring-white/40 hover:ring-white transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#70275D]"
                   title={`${me?.fullName || "Usuário"} (${me?.email})`}
                 >
-                  <Avatar className="size-9 cursor-pointer border border-primary/20 bg-primary/10">
-                    <AvatarFallback className="bg-primary text-primary-foreground font-bold text-xs tracking-wider">
+                  <Avatar className="size-9 cursor-pointer border border-white/25 bg-white/15">
+                    <AvatarFallback className="bg-white/20 text-white font-bold text-xs tracking-wider">
                       {getInitials(me?.fullName, me?.email)}
                     </AvatarFallback>
                   </Avatar>

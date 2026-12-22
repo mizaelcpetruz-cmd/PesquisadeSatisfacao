@@ -36,16 +36,16 @@ export function TimelineChart({ data, showRecurrence = false }: TimelineChartPro
             <AreaChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
               <defs>
                 <linearGradient id="colorEnviadas" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
-                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                  <stop offset="5%" stopColor="#70275D" stopOpacity={0.38} />
+                  <stop offset="95%" stopColor="#70275D" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="colorRespondidas" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
-                  <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                  <stop offset="5%" stopColor="#79A630" stopOpacity={0.38} />
+                  <stop offset="95%" stopColor="#79A630" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="colorComprasNovas" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.4} />
-                  <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0} />
+                  <stop offset="5%" stopColor="#B51C78" stopOpacity={0.38} />
+                  <stop offset="95%" stopColor="#B51C78" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
@@ -53,16 +53,17 @@ export function TimelineChart({ data, showRecurrence = false }: TimelineChartPro
               <YAxis stroke="#888888" fontSize={12} tickLine={false} allowDecimals={false} />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: "rgba(255, 255, 255, 0.95)",
+                  backgroundColor: "var(--card)",
+                  color: "var(--card-foreground)",
                   borderRadius: "8px",
-                  border: "1px solid #e2e8f0",
+                  border: "1px solid var(--border)",
                 }}
               />
               <Legend verticalAlign="top" height={36} iconType="circle" />
               <Area
                 type="monotone"
                 dataKey="Enviadas"
-                stroke="#3b82f6"
+                stroke="#70275D"
                 strokeWidth={2}
                 fillOpacity={1}
                 fill="url(#colorEnviadas)"
@@ -70,7 +71,7 @@ export function TimelineChart({ data, showRecurrence = false }: TimelineChartPro
               <Area
                 type="monotone"
                 dataKey="Respondidas"
-                stroke="#10b981"
+                stroke="#79A630"
                 strokeWidth={2}
                 fillOpacity={1}
                 fill="url(#colorRespondidas)"
@@ -80,7 +81,7 @@ export function TimelineChart({ data, showRecurrence = false }: TimelineChartPro
                   type="monotone"
                   dataKey="ComprasNovas"
                   name="Compras Novas (Recorrência)"
-                  stroke="#8b5cf6"
+                  stroke="#B51C78"
                   strokeWidth={2}
                   fillOpacity={1}
                   fill="url(#colorComprasNovas)"

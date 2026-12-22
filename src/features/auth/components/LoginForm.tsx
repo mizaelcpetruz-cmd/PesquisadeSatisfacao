@@ -38,22 +38,22 @@ export function LoginForm() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-muted/40 px-4">
-      <Card className="w-full max-w-md shadow-xl border-border/60 backdrop-blur-sm bg-card/95">
-        <CardHeader className="space-y-3 text-center flex flex-col items-center pb-4">
-          <div className="p-3 rounded-2xl bg-primary/10 ring-1 ring-primary/20 shadow-inner">
+    <div className="min-h-screen flex items-center justify-center bg-background px-4 py-8">
+      <Card className="w-full max-w-md overflow-hidden shadow-xl border-border/70 bg-card p-0">
+        <CardHeader className="space-y-3 text-center flex flex-col items-center p-6 bg-gradient-to-r from-[#512449] via-[#70275D] to-[#B51C78] text-white border-b border-white/15">
+          <div className="p-3 rounded-2xl bg-white/15 ring-1 ring-white/30 shadow-inner">
             <SatisfactionIcon className="size-12 shadow-sm" />
           </div>
           <div className="space-y-1">
-            <CardTitle className="text-2xl font-bold tracking-tight">
+            <CardTitle className="text-2xl font-bold tracking-tight text-white">
               Petruz Conecta
             </CardTitle>
-            <CardDescription className="text-sm text-muted-foreground">
+            <CardDescription className="text-sm text-white/90">
               Entre com suas credenciais para acessar o painel
             </CardDescription>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-6">
           <form onSubmit={handleSignIn} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="email">E-mail corporativo</Label>

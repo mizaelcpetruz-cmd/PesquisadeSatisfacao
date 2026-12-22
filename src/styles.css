@@ -63,81 +63,82 @@
 
 :root {
   --radius: 0.625rem;
-  /* Resting, soothing light canvas to avoid eye strain */
-  --background: oklch(0.975 0.008 315);
-  --foreground: oklch(0.2 0.04 315);
+  /* Petruz Light Theme: Fundo suave (#F8F5F7), Texto escuro (#30232D), Cartões brancos (#FFFFFF) */
+  --background: oklch(0.972 0.006 335);
+  --foreground: oklch(0.275 0.025 335);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.04 315);
+  --card-foreground: oklch(0.275 0.025 335);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.04 315);
-  --primary: oklch(0.38 0.14 315);
-  --primary-foreground: oklch(0.99 0 0);
-  /* Option buttons, pills, tags: pleasant purple tint */
-  --secondary: oklch(0.93 0.035 315);
-  --secondary-foreground: oklch(0.3 0.12 315);
-  --muted: oklch(0.94 0.025 315);
-  --muted-foreground: oklch(0.48 0.04 315);
-  --accent: oklch(0.91 0.045 315);
-  --accent-foreground: oklch(0.25 0.12 315);
-  --destructive: oklch(0.58 0.22 25);
-  --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(0.89 0.02 315);
-  --input: oklch(0.89 0.02 315);
-  --ring: oklch(0.45 0.16 315);
-  --chart-1: oklch(0.45 0.18 315);
-  --chart-2: oklch(0.6 0.16 160);
-  --chart-3: oklch(0.75 0.18 70);
-  --chart-4: oklch(0.65 0.22 300);
+  --popover-foreground: oklch(0.275 0.025 335);
+  /* Roxo açaí (#70275D) + Branco (#FFFFFF) */
+  --primary: oklch(0.365 0.135 335);
+  --primary-foreground: oklch(1 0 0);
+  /* Pills, tags e botões secundários em tom ameixa suave */
+  --secondary: oklch(0.935 0.025 335);
+  --secondary-foreground: oklch(0.305 0.095 335);
+  --muted: oklch(0.945 0.015 335);
+  --muted-foreground: oklch(0.46 0.03 335);
+  --accent: oklch(0.92 0.035 340);
+  --accent-foreground: oklch(0.305 0.095 335);
+  --destructive: oklch(0.56 0.22 25);
+  --destructive-foreground: oklch(1 0 0);
+  --border: oklch(0.89 0.015 335);
+  --input: oklch(0.89 0.015 335);
+  /* Magenta (#B51C78) para foco e destaque */
+  --ring: oklch(0.495 0.195 348);
+  --chart-1: oklch(0.365 0.135 335);
+  --chart-2: oklch(0.495 0.195 348);
+  --chart-3: oklch(0.655 0.155 128);
+  --chart-4: oklch(0.795 0.155 82);
   --chart-5: oklch(0.55 0.2 20);
 
-  /* Left sidebar: PERMANENT deep Petruz purple in BOTH Light and Dark modes */
-  --sidebar: oklch(0.22 0.085 320);
-  --sidebar-foreground: oklch(0.96 0.01 320);
-  --sidebar-primary: oklch(0.48 0.16 320);
-  --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.29 0.08 320);
-  --sidebar-accent-foreground: oklch(0.98 0.01 320);
-  --sidebar-border: oklch(0.3 0.07 320 / 40%);
-  --sidebar-ring: oklch(0.55 0.18 320);
+  /* Menu lateral: Roxo ameixa (#512449) + item ativo Magenta (#B51C78) */
+  --sidebar: oklch(0.305 0.095 335);
+  --sidebar-foreground: oklch(0.98 0.005 335);
+  --sidebar-primary: oklch(0.495 0.195 348);
+  --sidebar-primary-foreground: oklch(1 0 0);
+  --sidebar-accent: oklch(0.37 0.11 335);
+  --sidebar-accent-foreground: oklch(1 0 0);
+  --sidebar-border: oklch(0.42 0.08 335 / 45%);
+  --sidebar-ring: oklch(0.62 0.19 348);
 }
 
 .dark {
-  /* Resting dark slate-açaí canvas */
-  --background: oklch(0.14 0.025 315);
-  --foreground: oklch(0.95 0.01 315);
-  --card: oklch(0.18 0.035 315);
-  --card-foreground: oklch(0.95 0.01 315);
-  --popover: oklch(0.18 0.035 315);
-  --popover-foreground: oklch(0.95 0.01 315);
-  --primary: oklch(0.6 0.18 315);
-  --primary-foreground: oklch(0.99 0 0);
-  /* Option buttons, pills, tags in dark mode: rich dark purple */
-  --secondary: oklch(0.24 0.05 315);
-  --secondary-foreground: oklch(0.95 0.01 315);
-  --muted: oklch(0.22 0.04 315);
-  --muted-foreground: oklch(0.7 0.03 315);
-  --accent: oklch(0.28 0.06 315);
-  --accent-foreground: oklch(0.99 0 0);
+  /* Tema escuro confortável em tons ameixa/açaí */
+  --background: oklch(0.15 0.025 335);
+  --foreground: oklch(0.96 0.008 335);
+  --card: oklch(0.2 0.032 335);
+  --card-foreground: oklch(0.96 0.008 335);
+  --popover: oklch(0.2 0.032 335);
+  --popover-foreground: oklch(0.96 0.008 335);
+  --primary: oklch(0.54 0.175 340);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.26 0.05 335);
+  --secondary-foreground: oklch(0.96 0.008 335);
+  --muted: oklch(0.24 0.04 335);
+  --muted-foreground: oklch(0.74 0.025 335);
+  --accent: oklch(0.3 0.065 340);
+  --accent-foreground: oklch(1 0 0);
   --destructive: oklch(0.6 0.2 25);
-  --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(0.28 0.035 315 / 55%);
-  --input: oklch(0.28 0.035 315 / 55%);
-  --ring: oklch(0.6 0.18 315);
-  --chart-1: oklch(0.68 0.22 315);
-  --chart-2: oklch(0.69 0.17 162);
-  --chart-3: oklch(0.77 0.18 70);
-  --chart-4: oklch(0.63 0.26 303);
-  --chart-5: oklch(0.65 0.24 16);
+  --destructive-foreground: oklch(1 0 0);
+  --border: oklch(0.31 0.04 335 / 60%);
+  --input: oklch(0.31 0.04 335 / 60%);
+  --ring: oklch(0.62 0.19 348);
+  --chart-1: oklch(0.58 0.19 340);
+  --chart-2: oklch(0.62 0.21 348);
+  --chart-3: oklch(0.7 0.16 128);
+  --chart-4: oklch(0.82 0.16 82);
+  --chart-5: oklch(0.65 0.22 20);
 
-  /* Left sidebar: SAME deep Petruz purple */
-  --sidebar: oklch(0.22 0.085 320);
-  --sidebar-foreground: oklch(0.96 0.01 320);
-  --sidebar-primary: oklch(0.48 0.16 320);
-  --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.29 0.08 320);
-  --sidebar-accent-foreground: oklch(0.98 0.01 320);
-  --sidebar-border: oklch(0.3 0.07 320 / 40%);
-  --sidebar-ring: oklch(0.55 0.18 320);
+  /* Menu lateral permanece Roxo ameixa (#512449) + ativo Magenta (#B51C78) */
+  --sidebar: oklch(0.305 0.095 335);
+  --sidebar-foreground: oklch(0.98 0.005 335);
+  --sidebar-primary: oklch(0.495 0.195 348);
+  --sidebar-primary-foreground: oklch(1 0 0);
+  --sidebar-accent: oklch(0.37 0.11 335);
+  --sidebar-accent-foreground: oklch(1 0 0);
+  --sidebar-border: oklch(0.42 0.08 335 / 45%);
+  --sidebar-ring: oklch(0.62 0.19 348);
 }
 
 @layer base {

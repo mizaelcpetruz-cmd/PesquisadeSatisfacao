@@ -20,13 +20,14 @@ export function ScoreDistributionChart({ data }: ScoreDistributionChartProps) {
               <YAxis stroke="#888888" fontSize={12} tickLine={false} allowDecimals={false} />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: "rgba(255, 255, 255, 0.95)",
+                  backgroundColor: "var(--card)",
+                  color: "var(--card-foreground)",
                   borderRadius: "8px",
-                  border: "1px solid #e2e8f0",
+                  border: "1px solid var(--border)",
                   boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.1)",
                 }}
               />
-              <Bar dataKey="Quantidade" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="Quantidade" fill="#70275D" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
