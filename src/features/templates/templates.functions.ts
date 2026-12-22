@@ -30,15 +30,8 @@ function mapToDatabaseType(
   name?: string,
   minScore?: number | null,
   maxScore?: number | null,
-  audienceType: "customer" | "supplier" = "customer",
-): string {
+): "pesquisa" | "resposta_boa" | "resposta_media" | "resposta_ruim" {
   const cat = getNormalizedCategory(rawType, name);
-
-  if (audienceType === "supplier") {
-    if (cat === "sair") return "fornecedor_sair";
-    if (cat === "intervalo") return "fornecedor_intervalo";
-    return "fornecedor_inicial";
-  }
 
   if (
     cat === "inicial" ||
@@ -76,7 +69,6 @@ export const createMessageTemplate = createServerFn({ method: "POST" })
       data.name,
       data.minScore,
       data.maxScore,
-      data.audienceType,
     );
     const persistedType = data.active ? dbType : `inactive:${dbType}`;
 
@@ -87,14 +79,15 @@ export const createMessageTemplate = createServerFn({ method: "POST" })
         .eq("type", dbType);
     }
 
-    const isInitialOutbound = dbType === "pesquisa" || dbType === "fornecedor_inicial";
+    const isInitialOutbound = dbType === "pesquisa";
+    const isInterval = getNormalizedCategory(data.type, data.name) === "intervalo";
     const insertPayload: Record<string, unknown> = {
       name: data.name,
       body: data.body,
       type: persistedType,
       audience_type: data.audienceType,
-      min_score: dbType === "fornecedor_intervalo" ? data.minScore ?? 0 : null,
-      max_score: dbType === "fornecedor_intervalo" ? data.maxScore ?? 10 : null,
+      min_score: isInterval ? data.minScore ?? 0 : null,
+      max_score: isInterval ? data.maxScore ?? 10 : null,
       is_default: data.isDefault,
       zenvia_template_id: isInitialOutbound ? data.zenviaTemplateId || null : null,
     };
@@ -141,7 +134,6 @@ export const updateMessageTemplate = createServerFn({ method: "POST" })
       data.name,
       data.minScore,
       data.maxScore,
-      data.audienceType,
     );
     const persistedType = data.active ? dbType : `inactive:${dbType}`;
 
@@ -153,14 +145,15 @@ export const updateMessageTemplate = createServerFn({ method: "POST" })
         .neq("id", data.id);
     }
 
-    const isInitialOutbound = dbType === "pesquisa" || dbType === "fornecedor_inicial";
+    const isInitialOutbound = dbType === "pesquisa";
+    const isInterval = getNormalizedCategory(data.type, data.name) === "intervalo";
     const updatePayload: Record<string, unknown> = {
       name: data.name,
       body: data.body,
       type: persistedType,
       audience_type: data.audienceType,
-      min_score: dbType === "fornecedor_intervalo" ? data.minScore ?? 0 : null,
-      max_score: dbType === "fornecedor_intervalo" ? data.maxScore ?? 10 : null,
+      min_score: isInterval ? data.minScore ?? 0 : null,
+      max_score: isInterval ? data.maxScore ?? 10 : null,
       is_default: data.isDefault,
       zenvia_template_id: isInitialOutbound ? data.zenviaTemplateId || null : null,
     };
@@ -471,7 +464,7 @@ export const ensureSequenceGreetingTemplate = createServerFn({ method: "POST" })
       id: isSupplier ? DEFAULT_SUPPLIER_GREETING_ID : DEFAULT_SEQUENCE_GREETING_ID,
       name: isSupplier ? DEFAULT_SUPPLIER_GREETING_NAME : DEFAULT_SEQUENCE_GREETING_NAME,
       body: isSupplier ? DEFAULT_SUPPLIER_GREETING_BODY : DEFAULT_SEQUENCE_GREETING_BODY,
-      type: isSupplier ? "fornecedor_inicial" : "pesquisa",
+      type: "pesquisa",
       audience_type: data.audience,
       is_default: isSupplier,
     };
