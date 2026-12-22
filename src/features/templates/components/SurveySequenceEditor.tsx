@@ -50,6 +50,7 @@ import {
 } from "../templates.functions";
 import {
   PETRUZ_NPS_TEMPLATE_VARIABLES,
+  PETRUZ_SUPPLIER_NPS_TEMPLATE_VARIABLES,
   validateZenviaNpsTemplate,
 } from "../zenvia-validation";
 import {
@@ -143,13 +144,15 @@ export function SurveySequenceEditor({
         declaredFields: selectedZenviaTemplate.fields,
         buttons: selectedZenviaTemplate.buttons,
         localPreviewText: greetingBody,
+        audience,
       });
     }
     return validateZenviaNpsTemplate({
       zenviaText: greetingBody,
       localPreviewText: greetingBody,
+      audience,
     });
-  }, [greetingZenviaId, selectedZenviaTemplate, greetingBody]);
+  }, [greetingZenviaId, selectedZenviaTemplate, greetingBody, audience]);
 
   const trimmedZenviaId = greetingZenviaId.trim();
   const isZenviaLinked = Boolean(trimmedZenviaId);
@@ -538,7 +541,10 @@ export function SurveySequenceEditor({
                         Validação das variáveis enviadas pelo Petruz Conecta
                       </span>
                       <div className="flex flex-wrap items-center gap-1">
-                        {PETRUZ_NPS_TEMPLATE_VARIABLES.map((v) => (
+                        {(isSupplier
+                          ? PETRUZ_SUPPLIER_NPS_TEMPLATE_VARIABLES
+                          : PETRUZ_NPS_TEMPLATE_VARIABLES.filter((v) => v !== "nome")
+                        ).map((v) => (
                           <Badge
                             key={v}
                             variant="outline"
@@ -563,9 +569,21 @@ export function SurveySequenceEditor({
                             </span>
                           ))}
                           , mas o Petruz Conecta envia apenas{" "}
-                          <code className="font-mono">cliente</code>,{" "}
-                          <code className="font-mono">numero_nf</code> e{" "}
-                          <code className="font-mono">data</code>.
+                          {isSupplier ? (
+                            <>
+                              <code className="font-mono">fornecedor</code>,{" "}
+                              <code className="font-mono">numero_pedido</code>,{" "}
+                              <code className="font-mono">nome_contato</code>,{" "}
+                              <code className="font-mono">numero_nf</code> e{" "}
+                              <code className="font-mono">data</code>.
+                            </>
+                          ) : (
+                            <>
+                              <code className="font-mono">cliente</code>,{" "}
+                              <code className="font-mono">numero_nf</code> e{" "}
+                              <code className="font-mono">data</code>.
+                            </>
+                          )}
                         </p>
                         {zenviaValidation.hasPositionalVariables && (
                           <p>

@@ -1,11 +1,21 @@
 import { isSequenceStartButtonPayload } from "@/features/surveys/sequence";
 import type { ZenviaTemplateButton } from "@/integrations/zenvia/zenvia.types";
 
-/** Variáveis realmente enviadas pelo Petruz Conecta no disparo da saudação do NPS. */
+/** Variáveis realmente enviadas pelo Petruz Conecta no disparo da saudação do NPS Cliente. */
 export const PETRUZ_NPS_TEMPLATE_VARIABLES = ["nome", "cliente", "numero_nf", "data"] as const;
 export type PetruzNpsTemplateVariable = (typeof PETRUZ_NPS_TEMPLATE_VARIABLES)[number];
 
-const SUPPORTED_SET = new Set<string>(PETRUZ_NPS_TEMPLATE_VARIABLES);
+/** Variáveis realmente enviadas pelo Petruz Conecta no disparo da saudação do NPS Fornecedor. */
+export const PETRUZ_SUPPLIER_NPS_TEMPLATE_VARIABLES = [
+  "fornecedor",
+  "numero_pedido",
+  "nome_contato",
+  "numero_nf",
+  "data",
+] as const;
+
+const CUSTOMER_SUPPORTED_SET = new Set<string>(PETRUZ_NPS_TEMPLATE_VARIABLES);
+const SUPPLIER_SUPPORTED_SET = new Set<string>(PETRUZ_SUPPLIER_NPS_TEMPLATE_VARIABLES);
 /** Variáveis usadas pela Zenvia especificamente para payloads de botões de resposta rápida. */
 const BUTTON_PAYLOAD_VARS = new Set<string>(["START", "EXIT"]);
 
@@ -63,13 +73,16 @@ export function validateZenviaNpsTemplate(params: {
   declaredFields?: string[];
   buttons?: ZenviaTemplateButton[];
   localPreviewText?: string;
+  audience?: "customer" | "supplier";
 }): ZenviaTemplateValidationResult {
+  const supportedSet =
+    params.audience === "supplier" ? SUPPLIER_SUPPORTED_SET : CUSTOMER_SUPPORTED_SET;
   const usedVariables = extractTemplateVariables(params.zenviaText, params.declaredFields);
   const supportedVariables = usedVariables.filter(
-    (v) => SUPPORTED_SET.has(v) || BUTTON_PAYLOAD_VARS.has(v),
+    (v) => supportedSet.has(v) || BUTTON_PAYLOAD_VARS.has(v),
   );
   const incompatibleVariables = usedVariables.filter(
-    (v) => !SUPPORTED_SET.has(v) && !BUTTON_PAYLOAD_VARS.has(v),
+    (v) => !supportedSet.has(v) && !BUTTON_PAYLOAD_VARS.has(v),
   );
   const hasPositionalVariables = incompatibleVariables.some((v) => /^\d+$/.test(v));
 

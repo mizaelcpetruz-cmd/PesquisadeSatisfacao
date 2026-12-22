@@ -753,9 +753,9 @@ export async function getInvoiceByDocEntry(docEntry: number): Promise<InvoiceLis
 }
 
 /**
- * Lista pedidos de compra (OPOR / PurchaseOrders) no SAP no intervalo de datas informado.
- * Por padrão retorna pedidos fechados (bost_Close, mercadoria recebida / serviço concluído),
- * podendo incluir abertos na visualização manual para exibir a situação do pedido.
+ * Lista Notas Fiscais de Compra (OPCH / PurchaseInvoices) no SAP no intervalo de datas informado.
+ * Extrai o número da NF (SequenceSerial / DocNum) e, quando vinculada a um Pedido de Compra
+ * (BaseType = 22), também traz a referência do pedido nas linhas do documento.
  */
 export async function listPurchaseOrders(opts: {
   from: string; // YYYY-MM-DD
@@ -773,15 +773,17 @@ export async function listPurchaseOrders(opts: {
     "DocumentStatus",
     "Cancelled",
     "CancelStatus",
+    "SequenceSerial",
     "BPL_IDAssignedToInvoice",
     "BPLName",
     "ContactPersonCode",
+    "DocumentLines",
   ];
 
   const filter = [`DocDate ge '${opts.from}'`, `DocDate le '${opts.to}'`].join(" and ");
   const rawOrders: PurchaseOrderListItem[] = [];
   let url: string | null =
-    `/PurchaseOrders?$select=${baseSelect.join(",")}&$filter=${encodeURIComponent(filter)}&$orderby=DocDate desc`;
+    `/PurchaseInvoices?$select=${baseSelect.join(",")}&$filter=${encodeURIComponent(filter)}&$orderby=DocDate desc`;
   let useFallbackSelect = false;
 
   while (url) {
@@ -798,15 +800,16 @@ export async function listPurchaseOrders(opts: {
         "DocumentStatus",
         "Cancelled",
         "CancelStatus",
+        "SequenceSerial",
         "ContactPersonCode",
       ];
-      url = `/PurchaseOrders?$select=${simpleSelect.join(",")}&$filter=${encodeURIComponent(filter)}&$orderby=DocDate desc`;
+      url = `/PurchaseInvoices?$select=${simpleSelect.join(",")}&$filter=${encodeURIComponent(filter)}&$orderby=DocDate desc`;
       res = await slFetch(url);
     }
 
     if (!res.ok) {
       const text = await res.text();
-      throw new Error(`SAP /PurchaseOrders falhou (${res.status}): ${text.slice(0, 300)}`);
+      throw new Error(`SAP /PurchaseInvoices falhou (${res.status}): ${text.slice(0, 300)}`);
     }
 
     const body = (await res.json()) as {
@@ -817,7 +820,7 @@ export async function listPurchaseOrders(opts: {
     const nextLink = body["odata.nextLink"];
     if (rawOrders.length > (opts.maxRecords ?? 2000) && nextLink) {
       throw new Error(
-        `Consulta SAP excedeu o limite de ${opts.maxRecords ?? 2000} pedidos de compra.`,
+        `Consulta SAP excedeu o limite de ${opts.maxRecords ?? 2000} notas fiscais de compra.`,
       );
     }
     if (nextLink) {
@@ -831,15 +834,28 @@ export async function listPurchaseOrders(opts: {
     }
   }
 
-  return rawOrders.filter((po) => {
-    const isCancelled =
-      po.Cancelled === "tYES" ||
-      po.CancelStatus === "csYes" ||
-      po.CancelStatus === "csCancellation";
-    if (isCancelled) return false;
-    if (!opts.includeOpen && po.DocumentStatus !== "bost_Close") return false;
-    return true;
-  });
+  return rawOrders
+    .filter((po) => {
+      const isCancelled =
+        po.Cancelled === "tYES" ||
+        po.CancelStatus === "csYes" ||
+        po.CancelStatus === "csCancellation";
+      if (isCancelled) return false;
+      if (!opts.includeOpen && po.DocumentStatus !== "bost_Close") return false;
+      return true;
+    })
+    .map((po) => {
+      const rawLines = (po as { DocumentLines?: Array<{ BaseType?: number; BaseRef?: string | number }> }).DocumentLines;
+      const lines = Array.isArray(rawLines) ? rawLines : [];
+      const poLine = lines.find((l) => l.BaseType === 22 && l.BaseRef != null);
+      const poNumFromLine = poLine?.BaseRef != null ? Number(poLine.BaseRef) : NaN;
+      const nfNumber =
+        (po as { SequenceSerial?: number | null }).SequenceSerial ?? po.DocNum;
+      return {
+        ...po,
+        DocNum: Number.isFinite(poNumFromLine) && poNumFromLine > 0 ? poNumFromLine : nfNumber,
+      };
+    });
 }
 
 export async function getPurchaseOrderByDocEntry(
@@ -847,19 +863,32 @@ export async function getPurchaseOrderByDocEntry(
 ): Promise<PurchaseOrderListItem | null> {
   try {
     const res = await slFetch(
-      `/PurchaseOrders(${docEntry})?$select=DocEntry,DocNum,DocDate,CardCode,CardName,DocTotal,DocumentStatus,Cancelled,CancelStatus,BPL_IDAssignedToInvoice,BPLName,ContactPersonCode`,
+      `/PurchaseInvoices(${docEntry})?$select=DocEntry,DocNum,DocDate,CardCode,CardName,DocTotal,DocumentStatus,Cancelled,CancelStatus,SequenceSerial,BPL_IDAssignedToInvoice,BPLName,ContactPersonCode,DocumentLines`,
     );
+    let po: PurchaseOrderListItem | null = null;
     if (!res.ok) {
       if (res.status === 404) return null;
       const resFallback = await slFetch(
-        `/PurchaseOrders(${docEntry})?$select=DocEntry,DocNum,DocDate,CardCode,CardName,DocTotal,DocumentStatus,Cancelled,CancelStatus`,
+        `/PurchaseInvoices(${docEntry})?$select=DocEntry,DocNum,DocDate,CardCode,CardName,DocTotal,DocumentStatus,Cancelled,CancelStatus,SequenceSerial`,
       );
       if (!resFallback.ok) return null;
-      return (await resFallback.json()) as PurchaseOrderListItem;
+      po = (await resFallback.json()) as PurchaseOrderListItem;
+    } else {
+      po = (await res.json()) as PurchaseOrderListItem;
     }
-    return (await res.json()) as PurchaseOrderListItem;
+
+    const rawLines = (po as { DocumentLines?: Array<{ BaseType?: number; BaseRef?: string | number }> }).DocumentLines;
+    const lines = Array.isArray(rawLines) ? rawLines : [];
+    const poLine = lines.find((l) => l.BaseType === 22 && l.BaseRef != null);
+    const poNumFromLine = poLine?.BaseRef != null ? Number(poLine.BaseRef) : NaN;
+    const nfNumber =
+      (po as { SequenceSerial?: number | null }).SequenceSerial ?? po.DocNum;
+    return {
+      ...po,
+      DocNum: Number.isFinite(poNumFromLine) && poNumFromLine > 0 ? poNumFromLine : nfNumber,
+    };
   } catch (err) {
-    console.error(`[SAP Client] Erro ao buscar pedido de compra DocEntry ${docEntry}:`, err);
+    console.error(`[SAP Client] Erro ao buscar NF de compra DocEntry ${docEntry}:`, err);
     return null;
   }
 }
