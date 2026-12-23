@@ -32,6 +32,7 @@ import {
   getCommentStep,
   getDoneStep,
   isClearOptOut,
+  isSequenceStartButtonPayload,
   isSequenceTemplate,
   nextSurveyMove,
   type SurveyAnswers,
@@ -421,7 +422,8 @@ export const Route = createFileRoute("/api/public/zenvia/webhook")({
             target &&
               (surveyStep > 0 ||
                 (target.status !== "answered" &&
-                  isSequenceTemplate(target.message_templates?.name))),
+                  (isSequenceTemplate(target.message_templates?.name) ||
+                    isSequenceStartButtonPayload(buttonPayload)))),
           );
 
           const sequenceConfig = isSequence

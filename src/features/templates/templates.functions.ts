@@ -648,7 +648,7 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
 
     if (!selectedTemplate) {
       const candidates = templatesList.filter((t) => isTemplateActive(t) && matchesKind(t));
-      if (data.kind === "nps") {
+      if (data.kind === "nps" || data.kind === "nps_fornecedor") {
         selectedTemplate =
           candidates.find((t) => isSequenceTemplate(t.name)) ||
           candidates.find((t) => t.is_default) ||
@@ -692,26 +692,43 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
       };
     }
 
-    // Para NPS, garantir que exista um modelo de saudação [6 PERGUNTAS] para que o webhook conduza as 6 perguntas ao responder OK
-    if (data.kind === "nps" && !selectedTemplate) {
-      const { data: created, error: createErr } = await supabaseAdmin
-        .from("message_templates")
-        .insert({
-          id: DEFAULT_SEQUENCE_GREETING_ID,
-          name: DEFAULT_SEQUENCE_GREETING_NAME,
-          body: DEFAULT_SEQUENCE_GREETING_BODY,
-          type: "pesquisa",
-          is_default: false,
-        })
-        .select("id, name, body, type, is_default, zenvia_template_id")
-        .single();
+    // Para NPS (Cliente ou Fornecedor), garantir que exista um modelo de saudação [6 PERGUNTAS] para que o webhook conduza a sequência ao responder OK/Começar
+    if ((data.kind === "nps" || data.kind === "nps_fornecedor") && !selectedTemplate) {
+      const isSupplierAuto = data.kind === "nps_fornecedor";
+      const {
+        DEFAULT_SUPPLIER_GREETING_ID,
+        DEFAULT_SUPPLIER_GREETING_NAME,
+        DEFAULT_SUPPLIER_GREETING_BODY,
+      } = await import("@/features/surveys/sequence");
+      const autoPayload: Record<string, unknown> = {
+        id: isSupplierAuto ? DEFAULT_SUPPLIER_GREETING_ID : DEFAULT_SEQUENCE_GREETING_ID,
+        name: isSupplierAuto ? DEFAULT_SUPPLIER_GREETING_NAME : DEFAULT_SEQUENCE_GREETING_NAME,
+        body: isSupplierAuto ? DEFAULT_SUPPLIER_GREETING_BODY : DEFAULT_SEQUENCE_GREETING_BODY,
+        type: "pesquisa",
+        audience_type: isSupplierAuto ? "supplier" : "customer",
+        is_default: isSupplierAuto,
+      };
+      const createdRes = await runWithMissingColumnFallback<{
+        id: string;
+        name: string;
+        body: string;
+        type: string;
+        is_default: boolean;
+        zenvia_template_id: string | null;
+      }>(autoPayload, async (payload) =>
+        supabaseAdmin
+          .from("message_templates")
+          .insert(payload as never)
+          .select("id, name, body, type, is_default, zenvia_template_id")
+          .single(),
+      );
 
-      if (createErr || !created) {
+      if (createdRes.error || !createdRes.data) {
         throw new Error(
-          `Não foi possível preparar a saudação padrão do NPS: ${createErr?.message || "erro desconhecido"}`,
+          `Não foi possível preparar a saudação padrão do NPS: ${createdRes.error?.message || "erro desconhecido"}`,
         );
       }
-      selectedTemplate = created;
+      selectedTemplate = createdRes.data;
     }
 
     if (!selectedTemplate) {
@@ -897,7 +914,9 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
       testSurveyId,
       dispatchedAt: new Date().toISOString(),
       interactiveSequenceReady:
-        data.kind === "nps" && Boolean(testSurveyId) && isSequenceTemplate(selectedTemplate.name),
+        (data.kind === "nps" || isSupplierTest) &&
+        Boolean(testSurveyId) &&
+        isSequenceTemplate(selectedTemplate.name),
     };
   });
 
