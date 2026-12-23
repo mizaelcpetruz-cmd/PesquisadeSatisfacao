@@ -64,7 +64,7 @@ import {
 } from "../sequence";
 
 export function SurveysView() {
-  const [hasFiltered, setHasFiltered] = useState(false);
+  const [hasFiltered, setHasFiltered] = useState(true);
   const [statusTab, setStatusTab] = useState("all");
 
   // Date Filter State
@@ -91,14 +91,14 @@ export function SurveysView() {
     bplFilter: string;
     categoryFilter: "all" | SurveyDispatchCategory;
     originFilter: "all" | "production" | "test";
-  }>({
+  }>(() => ({
     granularity: "day",
-    range: null,
+    range: resolveDateRange("day", getBrazilDateString()),
     search: "",
     bplFilter: "all",
     categoryFilter: "all",
     originFilter: "all",
-  });
+  }));
 
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [syncingCardCode, setSyncingCardCode] = useState<string | null>(null);

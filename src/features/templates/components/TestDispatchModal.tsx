@@ -304,6 +304,8 @@ export function TestDispatchModal({
         interactiveSequenceReady: res.interactiveSequenceReady,
       });
       toast.success(`Disparo de teste enviado para ${res.phone}!`);
+      qc.invalidateQueries({ queryKey: ["surveys-list"] });
+      qc.invalidateQueries({ queryKey: ["dashboard-stats"] });
     },
     onError: (err: unknown) => {
       const msg = err instanceof Error ? err.message : "Erro ao realizar disparo de teste.";
