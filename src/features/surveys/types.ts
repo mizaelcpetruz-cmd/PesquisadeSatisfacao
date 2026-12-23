@@ -1,4 +1,10 @@
-import { isSequenceFinished, type SurveyAnswers } from "./sequence";
+import {
+  DEFAULT_SUPPLIER_SURVEY_SEQUENCE_CONFIG,
+  DEFAULT_SURVEY_SEQUENCE_CONFIG,
+  isSequenceFinished,
+  type SurveyAnswers,
+  type SurveySequenceConfig,
+} from "./sequence";
 
 export interface SurveyRecord {
   id: string;
@@ -34,8 +40,18 @@ export interface SurveyRecord {
   } | null;
 }
 
-export function isSurveyAnswered(s: SurveyRecord): boolean {
-  return s.status === "answered" && (s.score != null || isSequenceFinished(s.answers));
+export function isSurveyAnswered(
+  s: SurveyRecord,
+  sequenceConfig?: SurveySequenceConfig,
+): boolean {
+  if (s.status !== "answered") return false;
+  if (s.score != null) return true;
+  const effectiveConfig =
+    sequenceConfig ??
+    (getSurveyAudience(s) === "supplier"
+      ? DEFAULT_SUPPLIER_SURVEY_SEQUENCE_CONFIG
+      : DEFAULT_SURVEY_SEQUENCE_CONFIG);
+  return isSequenceFinished(s.answers, effectiveConfig);
 }
 
 export function isTestSurvey(s: Pick<SurveyRecord, "environment" | "card_code">): boolean {

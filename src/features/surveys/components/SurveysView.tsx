@@ -44,6 +44,7 @@ import {
   type Granularity,
 } from "@/core/utils/date.utils";
 import {
+  getSurveyAudience,
   getSurveyDispatchCategory,
   getSurveyDispatchCategoryLabel,
   getSurveyDispatchCategoryPlainLabel,
@@ -55,6 +56,7 @@ import {
   type StalePendingSurveyItem,
 } from "../types";
 import {
+  DEFAULT_SUPPLIER_SURVEY_SEQUENCE_CONFIG,
   DEFAULT_SURVEY_SEQUENCE_CONFIG,
   averageScore,
   extractSurveySequenceConfig,
@@ -220,24 +222,28 @@ export function SurveysView() {
         .maybeSingle();
       const settingsObj = (settings ?? null) as Record<string, unknown> | null;
       const currentEnv = (settingsObj?.current_environment as string) || "test";
-      const sequenceConfig = extractSurveySequenceConfig(settingsObj);
+      const sequenceConfig = extractSurveySequenceConfig(settingsObj, "customer");
+      const supplierSequenceConfig = extractSurveySequenceConfig(settingsObj, "supplier");
 
       const { data, error } = await supabase
         .from("surveys")
         .select("*, message_templates(id, name, type)")
-        .or(`environment.eq.${currentEnv},environment.eq.test,card_code.eq.TESTE`)
+        .or(`environment.eq.${currentEnv},environment.eq.test,card_code.eq.TESTE,card_code.eq.TESTE_FORNECEDOR`)
         .order("created_at", { ascending: false });
 
       if (error) throw new Error(error.message);
       return {
         surveys: (data ?? []) as SurveyRecord[],
         sequenceConfig,
+        supplierSequenceConfig,
       };
     },
   });
 
   const surveys = surveysData?.surveys ?? [];
   const sequenceConfig = surveysData?.sequenceConfig ?? DEFAULT_SURVEY_SEQUENCE_CONFIG;
+  const supplierSequenceConfig =
+    surveysData?.supplierSequenceConfig ?? DEFAULT_SUPPLIER_SURVEY_SEQUENCE_CONFIG;
 
   // 2. Extract unique branch numbers for branch filter
   const branchOptions = Array.from(new Set(surveys.map((s) => String(s.bpl_id ?? 1)))).sort(
@@ -344,11 +350,14 @@ export function SurveysView() {
     return true;
   });
 
-  const isScoredAnswer = isSurveyAnswered;
+  const getRowSequenceConfig = (s: SurveyRecord) =>
+    getSurveyAudience(s) === "supplier" ? supplierSequenceConfig : sequenceConfig;
+
+  const isScoredAnswer = (s: SurveyRecord) => isSurveyAnswered(s, getRowSequenceConfig(s));
   const isSentStatus = (s: SurveyRecord) =>
     s.status === "sent" ||
     s.status === "sent_email" ||
-    (s.status === "answered" && !isSurveyAnswered(s));
+    (s.status === "answered" && !isScoredAnswer(s));
 
   // Filter further by Status Tab
   const tabFiltered = dateAndSearchFiltered.filter((s) => {
@@ -389,7 +398,8 @@ export function SurveysView() {
     ];
 
     const rows = tabFiltered.map((s) => {
-      const scored = scoredAnswers(s.answers, sequenceConfig);
+      const rowConfig = getRowSequenceConfig(s);
+      const scored = scoredAnswers(s.answers, rowConfig);
       const avg = averageScore(scored.map((a) => a.score));
       const scoreOrAvg = s.score ?? (avg != null ? avg : "");
       return [
@@ -857,6 +867,7 @@ export function SurveysView() {
           <SurveysTable
             surveys={tabFiltered}
             sequenceConfig={sequenceConfig}
+            supplierSequenceConfig={supplierSequenceConfig}
             onResend={handleResend}
             resendingId={resendingId}
             onRefreshContact={handleRefreshContact}

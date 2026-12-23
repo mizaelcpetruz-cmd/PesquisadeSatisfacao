@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { formatLocalizedDateTime } from "@/core/utils/date.utils";
 import { formatDisplayPhone } from "@/core/utils/phone.utils";
 import {
+  getSurveyAudience,
   getSurveyDispatchCategory,
   getSurveyDispatchCategoryLabel,
   isSurveyAnswered,
@@ -25,6 +26,7 @@ import type { SurveySequenceConfig } from "../sequence";
 interface SurveysTableProps {
   surveys: SurveyRecord[];
   sequenceConfig?: SurveySequenceConfig;
+  supplierSequenceConfig?: SurveySequenceConfig;
   onResend?: (surveyId: string) => void;
   resendingId?: string | null;
   onRefreshContact?: (cardCode: string) => void;
@@ -34,6 +36,7 @@ interface SurveysTableProps {
 export function SurveysTable({
   surveys,
   sequenceConfig,
+  supplierSequenceConfig,
   onResend,
   resendingId,
   onRefreshContact,
@@ -131,14 +134,28 @@ export function SurveysTable({
                   </TableCell>
                   <TableCell>
                     <StatusBadge
-                      status={s.status === "answered" && !isSurveyAnswered(s) ? "sent" : s.status}
+                      status={
+                        s.status === "answered" &&
+                        !isSurveyAnswered(
+                          s,
+                          getSurveyAudience(s) === "supplier"
+                            ? supplierSequenceConfig
+                            : sequenceConfig,
+                        )
+                          ? "sent"
+                          : s.status
+                      }
                     />
                   </TableCell>
                   <TableCell>
                     <ScoreBadge
                       score={s.score}
                       answers={s.answers}
-                      sequenceConfig={sequenceConfig}
+                      sequenceConfig={
+                        getSurveyAudience(s) === "supplier"
+                          ? supplierSequenceConfig
+                          : sequenceConfig
+                      }
                     />
                   </TableCell>
                   <TableCell className="max-w-[200px] text-xs">
