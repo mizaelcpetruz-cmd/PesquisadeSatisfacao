@@ -519,13 +519,22 @@ export class SurveyProcessorService {
               .insert(insPayload as never)
               .select("id")
               .single();
-            if (
-              ins.error &&
-              (ins.error.code === "PGRST204" ||
+            for (let attempt = 0; attempt < 2 && ins.error; attempt += 1) {
+              const msg = ins.error.message ?? "";
+              if (
+                ins.error.code === "PGRST204" ||
                 ins.error.code === "42703" ||
-                ins.error.message?.includes("audience_type"))
-            ) {
-              delete insPayload.audience_type;
+                msg.includes("audience_type")
+              ) {
+                delete insPayload.audience_type;
+              } else if (
+                ins.error.code === "23514" ||
+                msg.includes("surveys_dispatch_category_check")
+              ) {
+                insPayload.dispatch_category = "nps";
+              } else {
+                break;
+              }
               ins = await supabaseAdmin
                 .from("surveys")
                 .insert(insPayload as never)

@@ -797,7 +797,9 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
       insertRes.error &&
       (insertRes.error.code === "PGRST204" ||
         insertRes.error.code === "42703" ||
-        insertRes.error.code === "23502")
+        insertRes.error.code === "23502" ||
+        insertRes.error.code === "23514" ||
+        insertRes.error.message?.includes("surveys_dispatch_category_check"))
     ) {
       const fallbackPayload: Record<string, unknown> = {
         sap_doc_entry: -Math.floor(Date.now() / 1000),
@@ -820,7 +822,13 @@ export const sendTestWhatsAppDispatch = createServerFn({ method: "POST" })
         .single();
     }
 
-    if (!insertRes.error && insertRes.data?.id) {
+    if (insertRes.error) {
+      console.error(
+        `[TestDispatch] Falha ao registrar pesquisa de teste (${data.kind}):`,
+        insertRes.error.code,
+        insertRes.error.message,
+      );
+    } else if (insertRes.data?.id) {
       testSurveyId = insertRes.data.id;
     }
 

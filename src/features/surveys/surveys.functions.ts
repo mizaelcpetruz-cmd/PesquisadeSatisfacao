@@ -235,13 +235,22 @@ export const sendSupplierSurveys = createServerFn({ method: "POST" })
         .select("id")
         .single();
 
-      if (
-        ins.error &&
-        (ins.error.code === "PGRST204" ||
+      for (let attempt = 0; attempt < 2 && ins.error; attempt += 1) {
+        const msg = ins.error.message ?? "";
+        if (
+          ins.error.code === "PGRST204" ||
           ins.error.code === "42703" ||
-          ins.error.message?.includes("audience_type"))
-      ) {
-        delete insertPayload.audience_type;
+          msg.includes("audience_type")
+        ) {
+          delete insertPayload.audience_type;
+        } else if (
+          ins.error.code === "23514" ||
+          msg.includes("surveys_dispatch_category_check")
+        ) {
+          insertPayload.dispatch_category = "nps";
+        } else {
+          break;
+        }
         ins = await supabaseAdmin
           .from("surveys")
           .insert(insertPayload as never)
