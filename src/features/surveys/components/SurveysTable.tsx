@@ -117,7 +117,7 @@ export function SurveysTable({
                           Sem telefone
                         </span>
                       )}
-                      {onRefreshContact && s.card_code && (
+                      {onRefreshContact && s.card_code && !isTestSurvey(s) && (
                         <button
                           type="button"
                           title="Recarregar telefone atualizado diretamente do SAP para este cliente"

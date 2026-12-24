@@ -1059,22 +1059,35 @@ export const syncClientContactFromSap = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     await assertRoles(context, ["admin", "operador"]);
+    if (data.cardCode.toUpperCase().startsWith("TESTE")) {
+      throw new Error("Envios de teste não possuem cadastro no SAP para sincronizar.");
+    }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { getBusinessPartnerContact, pickPhone } =
       await import("@/integrations/sap/sap-client.server");
     const bp = await getBusinessPartnerContact(data.cardCode, true);
+    if (!bp) {
+      throw new Error(
+        `Parceiro ${data.cardCode} não encontrado no SAP. Nenhum número foi alterado.`,
+      );
+    }
     const rawPhone = pickPhone(bp);
-    const contactName = bp?.ContactPerson ?? bp?.CardName ?? null;
+    const contactName = bp.ContactPerson ?? bp.CardName ?? null;
 
     const validation = validateAndFormatE164Mobile(rawPhone);
-    const phoneToSave = validation.e164 || rawPhone || "NÃO ENCONTRADO";
+    const phoneToSave = validation.e164 || rawPhone;
+    if (!phoneToSave) {
+      throw new Error(
+        `Nenhum telefone cadastrado no SAP para ${data.cardCode}. Os registros existentes foram mantidos.`,
+      );
+    }
 
     // Atualiza em todas as pesquisas deste cliente no banco
     await supabaseAdmin
       .from("surveys")
       .update({
         phone: phoneToSave,
-        contact_name: contactName,
+        ...(contactName ? { contact_name: contactName } : {}),
       })
       .eq("card_code", data.cardCode);
 
@@ -1117,6 +1130,7 @@ export const syncAllFailedContactsFromSap = createServerFn({ method: "POST" })
       ) as string[];
     }
 
+    cardCodesToFetch = cardCodesToFetch.filter((c) => !c.toUpperCase().startsWith("TESTE"));
     if (cardCodesToFetch.length === 0) {
       return { total: 0, updated: 0 };
     }
@@ -1126,16 +1140,18 @@ export const syncAllFailedContactsFromSap = createServerFn({ method: "POST" })
 
     let updatedCount = 0;
     for (const [cardCode, bp] of bpMap.entries()) {
+      if (!bp) continue;
       const rawPhone = pickPhone(bp);
-      const contactName = bp?.ContactPerson ?? bp?.CardName ?? null;
+      const contactName = bp.ContactPerson ?? bp.CardName ?? null;
       const validation = validateAndFormatE164Mobile(rawPhone);
-      const phoneToSave = validation.e164 || rawPhone || "NÃO ENCONTRADO";
+      const phoneToSave = validation.e164 || rawPhone;
+      if (!phoneToSave) continue;
 
       await supabaseAdmin
         .from("surveys")
         .update({
           phone: phoneToSave,
-          contact_name: contactName,
+          ...(contactName ? { contact_name: contactName } : {}),
         })
         .eq("card_code", cardCode);
 
