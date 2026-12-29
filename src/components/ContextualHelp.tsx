@@ -217,7 +217,7 @@ const HELP: Record<string, { title: string; intro: string; items: HelpItem[] }> 
         question: "F. Aniversário do contato: origem e regra SAP",
         image: "schedule-birthday",
         answer:
-          "Escolha Aniversário do contato. A rotina lista BusinessPartners do tipo cliente e examina os contatos relacionados em ContactEmployees. Compara dia/mês das datas de nascimento disponíveis: DateOfBirth, BirthDate, U_DataNascimento ou U_U_DataNascimento. Se não achar uma data reconhecida/preenchida, não identifica o aniversário.\n\nPara mensagens atrasadas por fim de semana/feriado, pode processar os aniversários desses dias no próximo dia útil. 29 de fevereiro é considerado em 28 de fevereiro quando o ano não é bissexto. O destinatário usa o nome do contato; sem nome, usa contato principal ou nome da empresa. Ainda exige consentimento explícito, telefone válido e não pertencer a subgrupo bloqueado.",
+          "Escolha Aniversário do contato. A rotina lista BusinessPartners do tipo cliente e examina os contatos relacionados em ContactEmployees. Compara dia/mês das datas de nascimento disponíveis: DateOfBirth, BirthDate, U_DataNasc, U_DataNascimento ou U_U_DataNascimento. Se não achar uma data reconhecida/preenchida, não identifica o aniversário.\n\nPara mensagens atrasadas por fim de semana/feriado, pode processar os aniversários desses dias no próximo dia útil. 29 de fevereiro é considerado em 28 de fevereiro quando o ano não é bissexto. O destinatário usa o nome do contato; sem nome, usa contato principal ou nome da empresa. Ainda exige consentimento explícito, telefone válido e não pertencer a subgrupo bloqueado.",
       },
       {
         question: "G. Aniversário da empresa: origem e erro de campo",

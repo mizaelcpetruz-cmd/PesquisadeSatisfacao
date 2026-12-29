@@ -51,6 +51,8 @@ export interface ContactInfo {
     E_Mail?: string | null;
     DateOfBirth?: string | null;
     BirthDate?: string | null;
+    U_DataNasc?: string | null;
+    U_U_DataNasc?: string | null;
     U_DataNascimento?: string | null;
     U_U_DataNascimento?: string | null;
   }>;

@@ -216,6 +216,8 @@ function matchContactBirthdayForDates(
       [
         item.DateOfBirth,
         item.BirthDate,
+        item.U_DataNasc,
+        item.U_U_DataNasc,
         item.U_DataNascimento,
         item.U_U_DataNascimento,
       ].some((date) => matchesBirthdayOnDate(date, targetDate)),
@@ -230,9 +232,23 @@ function matchContactBirthdayForDates(
         birthday:
           contact.DateOfBirth ||
           contact.BirthDate ||
+          contact.U_DataNasc ||
+          contact.U_U_DataNasc ||
           contact.U_DataNascimento ||
           contact.U_U_DataNascimento ||
           null,
+        matchedDate: targetDate,
+      };
+    }
+
+    const headerBirthday =
+      (bp.U_DataNasc as string | null | undefined) ||
+      (bp.U_U_DataNasc as string | null | undefined) ||
+      null;
+    if (headerBirthday && matchesBirthdayOnDate(headerBirthday, targetDate)) {
+      return {
+        name: bp.ContactPerson || bp.CardName,
+        birthday: headerBirthday,
         matchedDate: targetDate,
       };
     }
