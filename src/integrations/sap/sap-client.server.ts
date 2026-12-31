@@ -145,7 +145,7 @@ export async function slFetch(path: string, options: RequestInit = {}): Promise<
  */
 export function hasExplicitSurveyConsent(
   value: unknown,
-  _purpose: "nps" | "winback" | "birthday" | "campaigns" = "nps",
+  purpose: "nps" | "winback" | "birthday" | "campaigns" = "nps",
 ): {
   allowed: boolean;
   isEmpty: boolean;
@@ -153,6 +153,13 @@ export function hasExplicitSurveyConsent(
   reason?: string;
 } {
   if (value === null || value === undefined) {
+    if (purpose === "campaigns") {
+      return {
+        allowed: true,
+        isEmpty: true,
+        normalized: "DEFAULT_ALLOW",
+      };
+    }
     return {
       allowed: false,
       isEmpty: true,
@@ -164,6 +171,13 @@ export function hasExplicitSurveyConsent(
 
   const str = String(value).trim();
   if (str === "") {
+    if (purpose === "campaigns") {
+      return {
+        allowed: true,
+        isEmpty: true,
+        normalized: "DEFAULT_ALLOW",
+      };
+    }
     return {
       allowed: false,
       isEmpty: true,
@@ -174,7 +188,16 @@ export function hasExplicitSurveyConsent(
   }
 
   const upper = str.toUpperCase();
-  if (upper === "0" || upper === "N" || upper === "NAO" || upper === "NÃO" || upper === "FALSE") {
+  if (
+    upper === "0" ||
+    upper === "N" ||
+    upper === "NAO" ||
+    upper === "NÃO" ||
+    upper === "FALSE" ||
+    upper === "TNO" ||
+    upper.includes("NAO QUERO") ||
+    upper.includes("NÃO QUERO")
+  ) {
     return {
       allowed: false,
       isEmpty: false,
@@ -189,7 +212,8 @@ export function hasExplicitSurveyConsent(
     upper === "SIM" ||
     upper === "Y" ||
     upper === "YES" ||
-    upper === "TRUE"
+    upper === "TRUE" ||
+    upper === "TYES"
   ) {
     return {
       allowed: true,

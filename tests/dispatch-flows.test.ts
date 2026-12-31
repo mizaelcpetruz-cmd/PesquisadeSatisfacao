@@ -1465,7 +1465,7 @@ describe("Campanha pontual para todos os clientes com exclusão por grupo e subg
       Cellular: "91991111111",
       GroupCode: 101,
       U_Subgrupo: "VAREJO",
-      U_RecebePesquisa: "1",
+      U_RecebePesquisa: null,
     });
     sapMock.partners.set("C_ALL_OPT_OUT", {
       CardCode: "C_ALL_OPT_OUT",
