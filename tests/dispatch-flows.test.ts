@@ -1455,3 +1455,58 @@ describe("Pesquisa de satisfação em sequência (6 perguntas)", () => {
     assert.equal(await reply("10"), null);
   });
 });
+
+describe("Campanha pontual para todos os clientes com exclusão por grupo e subgrupo", () => {
+  test("envia para todos os elegíveis quando não há CardCodes/filtros e exclui grupos/subgrupos selecionados", async () => {
+    sapMock.partners.set("C_ALL_1", {
+      CardCode: "C_ALL_1",
+      CardName: "Cliente Elegível 1",
+      ContactPerson: "Ana",
+      Cellular: "91991111111",
+      GroupCode: 101,
+      U_Subgrupo: "VAREJO",
+      U_RecebePesquisa: "1",
+    });
+    sapMock.partners.set("C_ALL_OPT_OUT", {
+      CardCode: "C_ALL_OPT_OUT",
+      CardName: "Cliente Opt Out",
+      ContactPerson: "Beto",
+      Cellular: "91992222222",
+      GroupCode: 101,
+      U_Subgrupo: "VAREJO",
+      U_RecebePesquisa: "N",
+    });
+    sapMock.partners.set("C_ALL_GRP", {
+      CardCode: "C_ALL_GRP",
+      CardName: "Cliente Grupo Excluído",
+      ContactPerson: "Caio",
+      Cellular: "91993333333",
+      GroupCode: 102,
+      U_Subgrupo: "ATACADO",
+      U_RecebePesquisa: "1",
+    });
+    sapMock.partners.set("C_ALL_SUB", {
+      CardCode: "C_ALL_SUB",
+      CardName: "Cliente Subgrupo Excluído",
+      ContactPerson: "Dani",
+      Cellular: "91994444444",
+      GroupCode: 101,
+      U_Subgrupo: "DISTRIBUIDOR",
+      U_RecebePesquisa: "1",
+    });
+
+    // Sem filtros nem CardCodes: inclui todos os 3 com consentimento, exclui apenas C_ALL_OPT_OUT
+    const previewAll = await RelationshipProcessorService.previewOneOffCampaign([]);
+    assert.equal(previewAll.finalRecipientsCount, 3);
+    assert.equal(previewAll.noConsentCount, 1);
+
+    // Excluindo Grupo 102 e Subgrupo 101:DISTRIBUIDOR: sobra apenas C_ALL_1
+    const previewFiltered = await RelationshipProcessorService.previewOneOffCampaign([
+      "EXCLUDE_GROUP:102",
+      "EXCLUDE_SUBGROUP:101:DISTRIBUIDOR",
+    ]);
+    assert.equal(previewFiltered.finalRecipientsCount, 1);
+    assert.equal(previewFiltered.finalRecipients[0]?.cardCode, "C_ALL_1");
+    assert.equal(previewFiltered.blockedSubgroupCount, 2);
+  });
+});

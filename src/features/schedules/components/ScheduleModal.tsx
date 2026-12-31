@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +27,8 @@ import {
   RotateCcw,
   Eye,
   CheckCircle2,
+  Plus,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { isCommercialHour } from "@/core/utils/date.utils";
@@ -34,6 +37,7 @@ import {
   getTemplateAudience,
   isTemplateActive,
 } from "@/features/templates/types";
+import { getSapSubgroupsList } from "@/features/settings/settings.functions";
 import { previewOneOffCampaign } from "../schedules.functions";
 import type { OneOffCampaignPreviewResult } from "../types";
 
@@ -104,6 +108,10 @@ export function ScheduleModal({
   const [runTime, setRunTime] = useState("09:00");
   const [maxDispatchesText, setMaxDispatchesText] = useState("");
   const [audienceCardCodesText, setAudienceCardCodesText] = useState("");
+  const [excludedGroups, setExcludedGroups] = useState<string[]>([]);
+  const [excludedSubgroups, setExcludedSubgroups] = useState<string[]>([]);
+  const [selectedGroupToExclude, setSelectedGroupToExclude] = useState("");
+  const [selectedSubgroupToExclude, setSelectedSubgroupToExclude] = useState("");
 
   // Item 8: One-off campaign preview state
   const [previewResult, setPreviewResult] = useState<OneOffCampaignPreviewResult | null>(null);
@@ -111,6 +119,26 @@ export function ScheduleModal({
   const [previewConfirmed, setPreviewConfirmed] = useState(false);
 
   const previewCampaignFn = useServerFn(previewOneOffCampaign);
+  const getSubgroupsFn = useServerFn(getSapSubgroupsList);
+
+  const { data: sapSubgroups = [] } = useQuery({
+    queryKey: ["sap-subgroups-catalog"],
+    queryFn: () => getSubgroupsFn(),
+    enabled: open,
+    staleTime: 5 * 60_000,
+  });
+
+  const sapGroups = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const sg of sapSubgroups) {
+      if (sg.groupCode && !map.has(sg.groupCode)) {
+        map.set(sg.groupCode, sg.groupName || `Grupo ${sg.groupCode}`);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([groupCode, groupName]) => ({ groupCode, groupName }))
+      .sort((a, b) => a.groupName.localeCompare(b.groupName));
+  }, [sapSubgroups]);
 
   const matchingTemplates = templates.filter((template) => {
     if (!isTemplateActive(template)) return false;
@@ -139,6 +167,15 @@ export function ScheduleModal({
     [audienceCardCodesText],
   );
 
+  const combinedOneOffAudience = useMemo(
+    () => [
+      ...excludedGroups.map((g) => `EXCLUDE_GROUP:${g}`),
+      ...excludedSubgroups.map((sg) => `EXCLUDE_SUBGROUP:${sg}`),
+      ...parsedAudienceCardCodes,
+    ],
+    [excludedGroups, excludedSubgroups, parsedAudienceCardCodes],
+  );
+
   const handleDispatchCategoryChange = (cat: DispatchCategory) => {
     setDispatchCategory(cat);
     setPreviewResult(null);
@@ -159,9 +196,6 @@ export function ScheduleModal({
   };
 
   const handleRunPreview = async () => {
-    if (parsedAudienceCardCodes.length === 0) {
-      return toast.warning("Informe ao menos um CardCode SAP para consultar a prévia.");
-    }
     if (parsedAudienceCardCodes.some((code) => !/^[A-Za-z0-9._-]{1,50}$/.test(code))) {
       return toast.error("A lista contém um CardCode SAP inválido.");
     }
@@ -170,7 +204,7 @@ export function ScheduleModal({
     setPreviewConfirmed(false);
     try {
       const res = await previewCampaignFn({
-        data: { audienceCardCodes: parsedAudienceCardCodes },
+        data: { audienceCardCodes: combinedOneOffAudience },
       });
       setPreviewResult(res);
       toast.success("Prévia consultada no SAP com sucesso!");
@@ -199,9 +233,6 @@ export function ScheduleModal({
     }
 
     if (dispatchCategory === "one_off") {
-      if (parsedAudienceCardCodes.length === 0) {
-        return toast.warning("Informe ao menos um CardCode SAP para limitar a campanha pontual.");
-      }
       if (parsedAudienceCardCodes.some((code) => !/^[A-Za-z0-9._-]{1,50}$/.test(code))) {
         return toast.error("A lista contém um CardCode SAP inválido.");
       }
@@ -258,7 +289,7 @@ export function ScheduleModal({
       period: encodedPeriod,
       templateId,
       runTime,
-      audienceCardCodes: dispatchCategory === "one_off" ? parsedAudienceCardCodes : [],
+      audienceCardCodes: dispatchCategory === "one_off" ? combinedOneOffAudience : [],
       maxDispatchesPerRun: parsedCap,
       previewConfirmed: dispatchCategory === "one_off" ? previewConfirmed : undefined,
     });
@@ -271,6 +302,10 @@ export function ScheduleModal({
     setRunTime("09:00");
     setMaxDispatchesText("");
     setAudienceCardCodesText("");
+    setExcludedGroups([]);
+    setExcludedSubgroups([]);
+    setSelectedGroupToExclude("");
+    setSelectedSubgroupToExclude("");
     setPreviewResult(null);
     setPreviewConfirmed(false);
   };
@@ -407,46 +442,199 @@ export function ScheduleModal({
 
             {dispatchCategory === "one_off" && (
               <div className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-3.5">
+                <div className="rounded-md bg-background/80 border border-border/60 p-2.5 text-[11px] text-muted-foreground space-y-1">
+                  <p className="font-semibold text-foreground">
+                    Público: Todos os clientes ativos com consentimento no SAP
+                  </p>
+                  <p>
+                    Clientes com <strong>&ldquo;Não quero mais receber mensagens&rdquo;</strong>{" "}
+                    (ou sem consentimento) e subgrupos bloqueados nas configurações são ignorados
+                    automaticamente.
+                  </p>
+                </div>
+
+                {/* Excluir Grupos SAP */}
                 <div className="space-y-1.5">
-                  <Label
-                    htmlFor="campaign-card-codes"
-                    className="text-xs font-semibold text-primary"
-                  >
-                    Clientes da campanha (CardCode SAP)
+                  <Label className="text-xs font-semibold text-foreground">
+                    Excluir Grupos SAP (opcional)
                   </Label>
-                  <textarea
-                    id="campaign-card-codes"
-                    value={audienceCardCodesText}
-                    onChange={(event) => {
-                      setAudienceCardCodesText(event.target.value);
-                      setPreviewResult(null);
-                      setPreviewConfirmed(false);
-                    }}
-                    placeholder="C00001, C00002, C00003"
-                    className="min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm"
-                    maxLength={10000}
-                  />
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <p className="text-[11px] text-muted-foreground">
-                      Separe os códigos por espaço, vírgula ou quebra de linha. A prévia não envia
-                      nenhuma mensagem.
-                    </p>
+                  <div className="flex gap-2">
+                    <Select
+                      value={selectedGroupToExclude}
+                      onValueChange={setSelectedGroupToExclude}
+                    >
+                      <SelectTrigger className="h-8 text-xs bg-background flex-1">
+                        <SelectValue placeholder="Selecione um grupo para excluir..." />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-60">
+                        {sapGroups
+                          .filter((g) => !excludedGroups.includes(g.groupCode))
+                          .map((g) => (
+                            <SelectItem key={g.groupCode} value={g.groupCode}>
+                              {g.groupName} ({g.groupCode})
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
                     <Button
                       type="button"
                       size="sm"
-                      variant="secondary"
-                      onClick={handleRunPreview}
-                      disabled={isPreviewLoading || parsedAudienceCardCodes.length === 0}
-                      className="h-8 gap-1.5 shrink-0"
+                      variant="outline"
+                      disabled={!selectedGroupToExclude}
+                      onClick={() => {
+                        if (!selectedGroupToExclude) return;
+                        setExcludedGroups((prev) => [...prev, selectedGroupToExclude]);
+                        setSelectedGroupToExclude("");
+                        setPreviewResult(null);
+                        setPreviewConfirmed(false);
+                      }}
+                      className="h-8 gap-1 text-xs shrink-0"
                     >
-                      {isPreviewLoading ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <Eye className="size-3.5" />
-                      )}
-                      Prévia no SAP
+                      <Plus className="size-3.5" /> Excluir
                     </Button>
                   </div>
+                  {excludedGroups.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {excludedGroups.map((gCode) => {
+                        const grp = sapGroups.find((g) => g.groupCode === gCode);
+                        return (
+                          <Badge
+                            key={gCode}
+                            variant="secondary"
+                            className="gap-1 text-[11px] pr-1"
+                          >
+                            {grp ? `${grp.groupName} (${gCode})` : `Grupo ${gCode}`}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExcludedGroups((prev) => prev.filter((x) => x !== gCode));
+                                setPreviewResult(null);
+                                setPreviewConfirmed(false);
+                              }}
+                              className="hover:text-destructive"
+                            >
+                              <X className="size-3" />
+                            </button>
+                          </Badge>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Excluir Subgrupos SAP */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-foreground">
+                    Excluir Subgrupos SAP (opcional)
+                  </Label>
+                  <div className="flex gap-2">
+                    <Select
+                      value={selectedSubgroupToExclude}
+                      onValueChange={setSelectedSubgroupToExclude}
+                    >
+                      <SelectTrigger className="h-8 text-xs bg-background flex-1">
+                        <SelectValue placeholder="Selecione um subgrupo para excluir..." />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-60">
+                        {sapSubgroups
+                          .filter((sg) => !excludedSubgroups.includes(sg.Code))
+                          .map((sg) => (
+                            <SelectItem key={sg.Code} value={sg.Code}>
+                              {sg.Name || "(Sem Subgrupo)"} — {sg.groupName}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={!selectedSubgroupToExclude}
+                      onClick={() => {
+                        if (!selectedSubgroupToExclude) return;
+                        setExcludedSubgroups((prev) => [...prev, selectedSubgroupToExclude]);
+                        setSelectedSubgroupToExclude("");
+                        setPreviewResult(null);
+                        setPreviewConfirmed(false);
+                      }}
+                      className="h-8 gap-1 text-xs shrink-0"
+                    >
+                      <Plus className="size-3.5" /> Excluir
+                    </Button>
+                  </div>
+                  {excludedSubgroups.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {excludedSubgroups.map((sgCode) => {
+                        const sg = sapSubgroups.find((item) => item.Code === sgCode);
+                        return (
+                          <Badge
+                            key={sgCode}
+                            variant="secondary"
+                            className="gap-1 text-[11px] pr-1"
+                          >
+                            {sg ? `${sg.Name || "(Sem Subgrupo)"} (${sg.groupName})` : sgCode}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExcludedSubgroups((prev) => prev.filter((x) => x !== sgCode));
+                                setPreviewResult(null);
+                                setPreviewConfirmed(false);
+                              }}
+                              className="hover:text-destructive"
+                            >
+                              <X className="size-3" />
+                            </button>
+                          </Badge>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {excludedGroups.length === 0 && excludedSubgroups.length === 0 && (
+                    <p className="text-[11px] text-muted-foreground">
+                      Nenhum grupo ou subgrupo marcado — enviará para todos os clientes elegíveis.
+                    </p>
+                  )}
+                </div>
+
+                <details className="text-[11px]">
+                  <summary className="cursor-pointer text-muted-foreground hover:text-foreground font-medium">
+                    Restringir a CardCodes específicos (opcional)
+                  </summary>
+                  <div className="pt-2 space-y-1">
+                    <textarea
+                      id="campaign-card-codes"
+                      value={audienceCardCodesText}
+                      onChange={(event) => {
+                        setAudienceCardCodesText(event.target.value);
+                        setPreviewResult(null);
+                        setPreviewConfirmed(false);
+                      }}
+                      placeholder="Deixe vazio para enviar para todos. Ou informe: C00001, C00002"
+                      className="min-h-16 w-full rounded-md border bg-background px-3 py-2 text-xs"
+                      maxLength={10000}
+                    />
+                  </div>
+                </details>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <p className="text-[11px] text-muted-foreground">
+                    A prévia consulta o SAP sem enviar nenhuma mensagem.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={handleRunPreview}
+                    disabled={isPreviewLoading}
+                    className="h-8 gap-1.5 shrink-0"
+                  >
+                    {isPreviewLoading ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Eye className="size-3.5" />
+                    )}
+                    Prévia no SAP
+                  </Button>
                 </div>
 
                 {previewResult && (

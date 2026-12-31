@@ -37,8 +37,21 @@ const ScheduleCreateSchema = z.object({
     ),
   templateId: pgUuid("Selecione um modelo válido"),
   audienceCardCodes: z
-    .array(z.string().trim().regex(/^[A-Za-z0-9._-]{1,50}$/))
-    .max(500)
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(120)
+        .refine(
+          (val) =>
+            val.startsWith("EXCLUDE_GROUP:") ||
+            val.startsWith("EXCLUDE_SUBGROUP:") ||
+            /^[A-Za-z0-9._-]{1,50}$/.test(val),
+          "Filtro ou CardCode inválido.",
+        ),
+    )
+    .max(1000)
     .optional()
     .default([]),
   maxDispatchesPerRun: z.number().int().min(1).max(5000).nullable().optional(),
@@ -57,9 +70,10 @@ export const previewOneOffCampaign = createServerFn({ method: "POST" })
     z
       .object({
         audienceCardCodes: z
-          .array(z.string().trim().min(1).max(50))
-          .min(1, "Informe ao menos um CardCode para gerar a prévia.")
-          .max(500, "Máximo de 500 CardCodes por prévia."),
+          .array(z.string().trim().min(1).max(120))
+          .max(1000, "Máximo de 1000 filtros/CardCodes por prévia.")
+          .optional()
+          .default([]),
       })
       .parse(input),
   )
@@ -109,9 +123,6 @@ export const createSchedule = createServerFn({ method: "POST" })
       throw new Error("O modelo selecionado não corresponde ao tipo deste agendamento.");
     }
     if (data.period === "rel:one_off") {
-      if (data.audienceCardCodes.length === 0) {
-        throw new Error("Campanhas pontuais precisam informar os CardCodes de destinatários.");
-      }
       if (!data.previewConfirmed) {
         throw new Error(
           "Execute a prévia de destinatários no SAP e confirme a revisão antes de ativar a campanha pontual.",

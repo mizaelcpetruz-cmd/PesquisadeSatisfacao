@@ -252,10 +252,6 @@ export function SchedulesView() {
   const handleToggleSchedule = async (sch: ScheduleItem, checked: boolean) => {
     if (checked && sch.period === "rel:one_off") {
       const codes = sch.audience_card_codes ?? [];
-      if (codes.length === 0) {
-        toast.error("Esta campanha pontual não possui CardCodes configurados.");
-        return;
-      }
       setActivatingSchedule(sch);
       setActivationPreview(null);
       setIsPreviewLoading(true);

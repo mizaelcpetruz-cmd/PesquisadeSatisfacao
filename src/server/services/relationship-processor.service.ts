@@ -283,6 +283,54 @@ export function isBlockedSubgroup(
   });
 }
 
+const EXCLUDE_GROUP_PREFIX = "EXCLUDE_GROUP:";
+const EXCLUDE_SUBGROUP_PREFIX = "EXCLUDE_SUBGROUP:";
+
+export function parseOneOffAudienceFilters(rawEntries: string[] | null | undefined): {
+  cardCodes: string[];
+  excludedGroups: string[];
+  excludedSubgroups: string[];
+} {
+  const cardCodes: string[] = [];
+  const excludedGroups: string[] = [];
+  const excludedSubgroups: string[] = [];
+
+  for (const raw of rawEntries ?? []) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    if (entry.startsWith(EXCLUDE_GROUP_PREFIX)) {
+      const g = entry.slice(EXCLUDE_GROUP_PREFIX.length).trim();
+      if (g) excludedGroups.push(g);
+    } else if (entry.startsWith(EXCLUDE_SUBGROUP_PREFIX)) {
+      const sg = entry.slice(EXCLUDE_SUBGROUP_PREFIX.length).trim();
+      if (sg) excludedSubgroups.push(sg);
+    } else {
+      cardCodes.push(entry);
+    }
+  }
+
+  return {
+    cardCodes: Array.from(new Set(cardCodes)).sort((a, b) => a.localeCompare(b)),
+    excludedGroups: Array.from(new Set(excludedGroups)),
+    excludedSubgroups: Array.from(new Set(excludedSubgroups)),
+  };
+}
+
+export function isExcludedByCampaignFilter(
+  bp: ContactInfo,
+  excludedGroups: string[],
+  excludedSubgroups: string[],
+): boolean {
+  if (excludedGroups.length > 0) {
+    const groupCode = bp.GroupCode == null ? "" : String(bp.GroupCode).trim();
+    if (excludedGroups.includes(groupCode)) return true;
+  }
+  if (excludedSubgroups.length > 0 && isBlockedSubgroup(bp, excludedSubgroups)) {
+    return true;
+  }
+  return false;
+}
+
 function purchaseCutoff(today: string, inactivityDays: number): string {
   const date = new Date(`${today}T12:00:00Z`);
   date.setUTCDate(date.getUTCDate() - inactivityDays);
@@ -297,10 +345,11 @@ export class RelationshipProcessorService {
   static async previewOneOffCampaign(
     rawCardCodes: string[],
   ): Promise<OneOffCampaignPreviewResult> {
-    const cleaned = rawCardCodes.map((c) => c.trim()).filter(Boolean);
-    const uniqueCodes = Array.from(new Set(cleaned)).sort((a, b) =>
-      a.localeCompare(b),
-    );
+    const {
+      cardCodes: uniqueCodes,
+      excludedGroups,
+      excludedSubgroups,
+    } = parseOneOffAudienceFilters(rawCardCodes);
 
     const { data: rawSettings } = await supabaseAdmin
       .from("app_settings")
@@ -326,29 +375,26 @@ export class RelationshipProcessorService {
     }> = [];
     let foundCount = 0;
 
-    for (const code of uniqueCodes) {
-      const bp = customerByCode.get(code);
-      if (!bp || !bp.CardCode || !bp.CardName) {
-        notFoundCodes.push(code);
-        continue;
-      }
-      foundCount += 1;
-
-      if (isBlockedSubgroup(bp, blockedSubgroups)) {
-        blockedSubgroupCodes.push(code);
-        continue;
+    const evaluatePartner = (bp: ContactInfo) => {
+      if (!bp.CardCode || !bp.CardName) return;
+      if (
+        isBlockedSubgroup(bp, blockedSubgroups) ||
+        isExcludedByCampaignFilter(bp, excludedGroups, excludedSubgroups)
+      ) {
+        blockedSubgroupCodes.push(bp.CardCode);
+        return;
       }
 
       const consent = hasExplicitSurveyConsent(bp.U_RecebePesquisa, "campaigns");
       if (!consent.allowed) {
-        noConsentCodes.push(code);
-        continue;
+        noConsentCodes.push(bp.CardCode);
+        return;
       }
 
       const phoneCheck = validateAndFormatE164Mobile(pickPhone(bp));
       if (!phoneCheck.valid || !phoneCheck.e164) {
-        invalidPhoneCodes.push(code);
-        continue;
+        invalidPhoneCodes.push(bp.CardCode);
+        return;
       }
 
       finalRecipients.push({
@@ -356,21 +402,39 @@ export class RelationshipProcessorService {
         cardName: bp.CardName,
         contactName: bp.ContactPerson || bp.CardName,
       });
+    };
+
+    if (uniqueCodes.length > 0) {
+      for (const code of uniqueCodes) {
+        const bp = customerByCode.get(code);
+        if (!bp || !bp.CardCode || !bp.CardName) {
+          notFoundCodes.push(code);
+          continue;
+        }
+        foundCount += 1;
+        evaluatePartner(bp);
+      }
+    } else {
+      for (const bp of customers) {
+        if (!bp.CardCode || !bp.CardName) continue;
+        foundCount += 1;
+        evaluatePartner(bp);
+      }
     }
 
     return {
-      informedCount: cleaned.length,
-      uniqueInformedCount: uniqueCodes.length,
+      informedCount: uniqueCodes.length > 0 ? uniqueCodes.length : foundCount,
+      uniqueInformedCount: uniqueCodes.length > 0 ? uniqueCodes.length : foundCount,
       foundCount,
       notFoundCodes,
       noConsentCount: noConsentCodes.length,
-      noConsentCodes,
+      noConsentCodes: noConsentCodes.slice(0, 100),
       invalidPhoneCount: invalidPhoneCodes.length,
-      invalidPhoneCodes,
+      invalidPhoneCodes: invalidPhoneCodes.slice(0, 100),
       blockedSubgroupCount: blockedSubgroupCodes.length,
-      blockedSubgroupCodes,
+      blockedSubgroupCodes: blockedSubgroupCodes.slice(0, 100),
       finalRecipientsCount: finalRecipients.length,
-      finalRecipients,
+      finalRecipients: finalRecipients.slice(0, 200),
     };
   }
 
@@ -498,6 +562,11 @@ export class RelationshipProcessorService {
       { date: string; orders: number }
     >();
 
+    const oneOffFilters =
+      type === "one_off"
+        ? parseOneOffAudienceFilters(schedule.audience_card_codes)
+        : { cardCodes: [], excludedGroups: [], excludedSubgroups: [] };
+
     if (type === "winback") {
       const from = `${Number(today.slice(0, 4)) - 5}-01-01`;
       // Item 5: Obtain last purchase date and order count WITHOUT downloading DocumentLines
@@ -581,27 +650,33 @@ export class RelationshipProcessorService {
         }
       }
     } else {
-      const codes = [...new Set(schedule.audience_card_codes ?? [])]
-        .map((c) => c.trim())
-        .filter(Boolean);
-      if (codes.length === 0) {
-        return baseSummary({
-          error: "Campanha sem destinatários configurados.",
-        });
-      }
-      for (const code of codes) {
-        const bp = customerByCode.get(code);
-        if (!bp || !bp.CardCode || !bp.CardName) {
-          excluded.notFoundInSap += 1;
-          continue;
+      const codes = oneOffFilters.cardCodes;
+      if (codes.length > 0) {
+        for (const code of codes) {
+          const bp = customerByCode.get(code);
+          if (!bp || !bp.CardCode || !bp.CardName) {
+            excluded.notFoundInSap += 1;
+            continue;
+          }
+          candidates.push({
+            bp,
+            dispatchDate: today,
+            contactName: bp.ContactPerson || bp.CardName,
+            invoiceDate: null,
+            formattedDate: formatLocalizedDate(today),
+          });
         }
-        candidates.push({
-          bp,
-          dispatchDate: today,
-          contactName: bp.ContactPerson || bp.CardName,
-          invoiceDate: null,
-          formattedDate: formatLocalizedDate(today),
-        });
+      } else {
+        for (const bp of customers) {
+          if (!bp.CardCode || !bp.CardName) continue;
+          candidates.push({
+            bp,
+            dispatchDate: today,
+            contactName: bp.ContactPerson || bp.CardName,
+            invoiceDate: null,
+            formattedDate: formatLocalizedDate(today),
+          });
+        }
       }
     }
 
@@ -623,7 +698,14 @@ export class RelationshipProcessorService {
         excluded.notFoundInSap += 1;
         continue;
       }
-      if (isBlockedSubgroup(bp, blockedSubgroups)) {
+      if (
+        isBlockedSubgroup(bp, blockedSubgroups) ||
+        isExcludedByCampaignFilter(
+          bp,
+          oneOffFilters.excludedGroups,
+          oneOffFilters.excludedSubgroups,
+        )
+      ) {
         excluded.blockedSubgroup += 1;
         continue;
       }
