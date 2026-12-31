@@ -983,12 +983,16 @@ export async function listBusinessPartnerContacts(
 
   const filter = encodeURIComponent("CardType eq 'cCustomer'");
   let url: string | null =
-    `/BusinessPartners?$select=${selectFields.join(",")}&$filter=${filter}&$orderby=CardCode&$top=200`;
+    `/BusinessPartners?$select=${selectFields.join(",")}&$filter=${filter}&$orderby=CardCode`;
   const partners: ContactInfo[] = [];
   const maxPartners = 10000;
 
   while (url) {
-    const response = await slFetch(url);
+    const response = await slFetch(url, {
+      headers: {
+        Prefer: "odata.maxpagesize=200",
+      },
+    });
     if (!response.ok) {
       const details = (await response.text().catch(() => "")).slice(0, 300);
       throw new Error(`SAP /BusinessPartners falhou (${response.status}): ${details}`);
@@ -997,6 +1001,7 @@ export async function listBusinessPartnerContacts(
     const body = (await response.json()) as {
       value?: Array<ContactInfo & { U_U_RecebePesquisa?: string | number | null }>;
       "odata.nextLink"?: string;
+      "@odata.nextLink"?: string;
     };
     for (const partner of body.value ?? []) {
       partners.push({
@@ -1008,7 +1013,7 @@ export async function listBusinessPartnerContacts(
       });
     }
 
-    const nextLink = body["odata.nextLink"];
+    const nextLink = body["odata.nextLink"] ?? body["@odata.nextLink"];
     if (partners.length > maxPartners && nextLink) {
       throw new Error(
         `Consulta SAP excedeu o limite seguro de ${maxPartners} clientes; rotina interrompida sem disparar mensagens.`,
